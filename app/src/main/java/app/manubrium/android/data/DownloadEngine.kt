@@ -5,6 +5,8 @@ import app.manubrium.android.core.DownloadStatus
 import app.manubrium.android.core.Item
 import app.manubrium.android.core.MediaSegment
 import app.manubrium.android.core.MediaSource
+import app.manubrium.android.core.ServerException
+import app.manubrium.android.core.SignedOutException
 import app.manubrium.android.core.await
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -25,15 +27,20 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.TimeUnit
 
 /** A poster, subtitle or font that comes with a video. [path] is on the account's own server. */
 @Serializable
@@ -86,8 +93,8 @@ internal class Conversion(val playlist: String, val playSessionId: String?)
 internal class Access(val server: String, val header: String)
 
 /**
- * The original file with its subtitles, fonts and poster. One file downloads at a time; a stopped one
- * carries on where it was.
+ * The original file, or a smaller copy the server makes, with its subtitles, fonts and poster. One file
+ * downloads at a time; a stopped one carries on where it was.
  */
 internal class DownloadEngine(
     private val store: File,
@@ -103,7 +110,11 @@ internal class DownloadEngine(
     private val retryMs: List<Long> = listOf(2000, 5000, 15_000, 30_000, 60_000),
     /** Always leave this much of the disk free. */
     private val spare: Long = 1L shl 30,
+    /** How long a piece of a converted copy may take: the server first has to start its encoder. */
+    pieceTimeoutMs: Long = 70_000,
 ) {
+    private val patient = http.newBuilder().readTimeout(pieceTimeoutMs, TimeUnit.MILLISECONDS).build()
+
     private class Running(val id: String, val job: Job)
 
     private val state = MutableStateFlow<List<SavedDownload>>(emptyList())
@@ -233,8 +244,8 @@ internal class DownloadEngine(
     }
 
     /** Runs [use] on the disk's threads; stopping the download also breaks off a read that hangs. */
-    private suspend fun <T> receive(request: Request, use: suspend (Response) -> T): T = coroutineScope {
-        val call = http.newCall(request)
+    private suspend fun <T> receive(request: Request, client: OkHttpClient = http, use: suspend (Response) -> T): T = coroutineScope {
+        val call = client.newCall(request)
         val guard = launch(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
@@ -272,21 +283,26 @@ internal class DownloadEngine(
             }
         }
         val part = start.file + PART
+        if (start.quality != null) persist({ get(id)?.pieces?.toLong() ?: 0 }) { converted(id, place, part) }
+        else persist({ withContext(Dispatchers.IO) { place.size(part) } ?: 0 }) { from -> video(id, place, part, from) }
+        val uri = withContext(Dispatchers.IO) { place.rename(part, start.file) }
+        change(id) { it.copy(parts = it.parts + ("video" to uri)) }
+    }
+
+    /** Tries again after a failure, and gives up when that keeps bringing nothing new. */
+    private suspend fun persist(progress: suspend () -> Long, attempt: suspend (from: Long) -> Unit) {
         var failures = 0
         while (true) {
-            val from = withContext(Dispatchers.IO) { place.size(part) } ?: 0
+            val from = progress()
             try {
-                video(id, place, part, from)
-                break
+                return attempt(from)
             } catch (e: IOException) {
                 if (e is Stop || e is SignedOut) throw e
-                if ((withContext(Dispatchers.IO) { place.size(part) } ?: 0) > from) failures = 0
+                if (progress() > from) failures = 0
                 if (failures >= retryMs.size) throw Stop("The connection to the server was lost.")
                 delay(retryMs[failures++])
             }
         }
-        val uri = withContext(Dispatchers.IO) { place.rename(part, start.file) }
-        change(id) { it.copy(parts = it.parts + ("video" to uri)) }
     }
 
     private suspend fun video(id: String, place: DownloadFolder, part: String, from: Long) {
@@ -298,8 +314,8 @@ internal class DownloadEngine(
         }
         receive(request.build()) { response ->
             when {
-                response.code == 401 || response.code == 403 -> throw Stop("Your account isn't allowed to download from this server.")
-                response.code == 404 -> throw Stop("This title is no longer on the server.")
+                response.code == 401 || response.code == 403 -> throw Stop(FORBIDDEN)
+                response.code == 404 -> throw Stop(GONE)
                 response.code == 416 && from > 0 -> {
                     if (from == before.size) return@receive
                     place.open(part, append = false).close() // what we have isn't part of the file: start over
@@ -314,12 +330,8 @@ internal class DownloadEngine(
             val size = if (length > 0) start + length else before.size
             val stamp = response.header("ETag")?.takeIf { !it.startsWith("W/") } ?: response.header("Last-Modified")
             var received = start
-            try {
-                place.open(part, append = resumed)
-            } catch (e: IOException) {
-                throw e as? Stop ?: disk(e)
-            }.use { out ->
-                if (size - start > place.free(part) - spare) throw Stop("Not enough free disk space.")
+            onDisk { place.open(part, append = resumed) }.use { out ->
+                if (size - start > place.free(part) - spare) throw Stop(NO_ROOM)
                 change(id) { it.copy(size = size, stamp = stamp, received = start) }
                 val input = response.body.byteStream()
                 val buffer = ByteArray(256 * 1024)
@@ -328,11 +340,7 @@ internal class DownloadEngine(
                     currentCoroutineContext().ensureActive()
                     val n = input.read(buffer)
                     if (n < 0) break
-                    try {
-                        out.write(buffer, 0, n)
-                    } catch (e: IOException) {
-                        throw disk(e)
-                    }
+                    onDisk { out.write(buffer, 0, n) }
                     received += n
                     if (System.nanoTime() - told > 500_000_000) {
                         told = System.nanoTime()
@@ -346,10 +354,136 @@ internal class DownloadEngine(
         }
     }
 
+    /** One play session's worth of a converted copy: all that is left of it, unless something fails. */
+    private suspend fun converted(id: String, place: DownloadFolder, part: String) {
+        val before = get(id) ?: throw CancellationException()
+        val kept = withContext(Dispatchers.IO) { place.size(part) } ?: 0
+        if (before.pieces > 0 && before.pieces == before.piecesTotal && kept >= before.received) {
+            // everything was here already, only the last step was missing
+            withContext(Dispatchers.IO) { onDisk { place.truncate(part, before.received) } }
+            change(id) { it.copy(size = it.received) }
+            return
+        }
+        val hls = HlsPlaylist((access(before.account) ?: throw SignedOut()).server)
+        val session = try {
+            convert(before)
+        } catch (_: SignedOutException) {
+            throw SignedOut()
+        } catch (e: ServerException) {
+            refused(before, e.status)
+            if (e.status == 404) throw Stop(GONE)
+            throw e
+        }
+        try {
+            val master = hls.address(session.playlist)
+            val text = playlist(before, master)
+            val variant = hls.variant(text, master)
+            val pieces = if (variant == null) hls.pieces(text, master) else hls.pieces(playlist(before, variant), variant)
+            // cut differently this time, or part of the file is gone: the old pieces don't fit the new ones
+            val fits = before.pieces in 1..pieces.size && before.piecesTotal == pieces.size && kept >= before.received
+            withContext(Dispatchers.IO) {
+                // what comes after the last whole piece is a torn one
+                if (fits) onDisk { place.truncate(part, before.received) }
+                onDisk { place.open(part, append = fits) }.use { out ->
+                    change(id) { if (fits) it else it.copy(pieces = 0, received = 0, piecesTotal = pieces.size) }
+                    if (before.size - (if (fits) before.received else 0) > place.free(part) - spare) throw Stop(NO_ROOM)
+                    try {
+                        for (n in (if (fits) before.pieces else 0) until pieces.size) {
+                            // one after the other: the server converts ahead by itself
+                            val length = piece(before, pieces[n], place, part, out)
+                            val save = (n + 1) % SAVE_EVERY == 0
+                            if (save) settle(out)
+                            change(id, save) {
+                                val received = it.received + length
+                                val size = when {
+                                    n + 1 == pieces.size -> received
+                                    n + 1 >= ENOUGH -> received / (n + 1) * pieces.size
+                                    else -> maxOf(it.size, received)
+                                }
+                                it.copy(pieces = n + 1, received = received, size = size)
+                            }
+                        }
+                    } finally {
+                        settle(out)
+                        saves.trySend(Unit)
+                    }
+                }
+            }
+        } finally {
+            // also when paused; the server would go on converting for nobody
+            withContext(NonCancellable) {
+                try {
+                    withTimeoutOrNull(STOP_MS) { stopConverting(before, session.playSessionId) }
+                } catch (_: Exception) {
+                    // it gives up by itself after a while
+                }
+            }
+        }
+    }
+
+    /** What the list says is in the file should be there after a power cut too. */
+    private fun settle(out: OutputStream) {
+        runCatching { (out as? FileOutputStream)?.fd?.sync() }
+    }
+
+    private fun refused(download: SavedDownload, status: Int) {
+        if (status != 401 && status != 403) return
+        throw if (access(download.account) == null) SignedOut() else Stop(FORBIDDEN)
+    }
+
+    /** From the running session. [url] was checked by [HlsPlaylist]. */
+    private suspend fun <T> session(download: SavedDownload, url: HttpUrl, use: suspend (Response) -> T): T {
+        val access = access(download.account) ?: throw SignedOut()
+        val request = Request.Builder().url(url).header("Authorization", access.header).header("Accept-Encoding", "identity").build()
+        return receive(request, patient) { response ->
+            if (response.request.url.host != url.host) throw Stop("The server pointed to another address, so the download was stopped.")
+            refused(download, response.code)
+            // 404 too: it's the session that is gone. Asking for a new one tells whether the title is.
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            use(response)
+        }
+    }
+
+    private suspend fun playlist(download: SavedDownload, url: HttpUrl): String = session(download, url) { it.body.string() }
+
+    /** Adds one piece to the file and returns its length. */
+    private suspend fun piece(download: SavedDownload, url: HttpUrl, place: DownloadFolder, part: String, out: OutputStream): Long = session(download, url) { response ->
+        val length = response.body.contentLength()
+        if (length > place.free(part) - spare) throw Stop(NO_ROOM)
+        val input = response.body.byteStream()
+        val buffer = ByteArray(256 * 1024)
+        var received = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val n = input.read(buffer)
+            if (n < 0) break
+            onDisk { out.write(buffer, 0, n) }
+            received += n
+        }
+        if (received == 0L || (length >= 0 && received != length)) throw IOException("connection closed early")
+        received
+    }
+
+    private inline fun <T> onDisk(block: () -> T): T = try {
+        block()
+    } catch (e: IOException) {
+        throw e as? Stop ?: disk(e)
+    }
+
     private fun disk(e: IOException) = Stop(if ("ENOSPC" in "${e.message} ${e.cause?.message}") "The disk is full." else "Could not write to the disk.")
 
     companion object {
         const val PART = ".part"
+        private const val FORBIDDEN = "Your account isn't allowed to download from this server."
+        private const val GONE = "This title is no longer on the server."
+        private const val NO_ROOM = "Not enough free disk space."
+
+        /** Pieces between two saves of the list: some 30 seconds of video. */
+        private const val SAVE_EVERY = 10
+
+        /** Pieces that say more about the final size than the bitrate does. */
+        private const val ENOUGH = 20
+        private const val STOP_MS = 10_000L
         private val JSON = Json {
             ignoreUnknownKeys = true
             coerceInputValues = true
