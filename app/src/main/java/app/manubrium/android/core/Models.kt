@@ -76,6 +76,9 @@ data class Item(
     val localTrailerCount: Int? = null,
     val specialFeatureCount: Int? = null,
     val providerIds: Map<String, String?> = emptyMap(),
+    /** Where a person was born. */
+    val productionLocations: List<String> = emptyList(),
+    val canDelete: Boolean? = null,
 )
 
 @Serializable

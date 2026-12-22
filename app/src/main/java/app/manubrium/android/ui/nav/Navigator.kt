@@ -3,6 +3,7 @@ package app.manubrium.android.ui.nav
 import app.manubrium.android.core.Item
 import app.manubrium.android.core.PlayRequest
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.serialization.Serializable
 
@@ -40,6 +41,9 @@ class Navigator {
 
     private val channel = Channel<Step>(Channel.UNLIMITED)
     val steps = channel.receiveAsFlow()
+
+    /** The tab already on screen was tapped again: its list goes back to the top. */
+    val reselected = MutableSharedFlow<Any>(extraBufferCapacity = 1)
 
     fun to(route: Any) = send(Step.To(route))
     fun tab(route: Any) = send(Step.To(route, tab = true))

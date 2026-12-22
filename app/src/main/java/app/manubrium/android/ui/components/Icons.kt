@@ -58,6 +58,14 @@ object Icons {
     val Down = stroke("Down", "M6 9l6 6 6-6")
     val Fit = stroke("Fit", "M4 6h16v12H4zM8 12h8M8 12l2-2M8 12l2 2M16 12l-2-2M16 12l-2 2")
 
+    val HeartFull = fill("HeartFull", "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1-1.1a5.5 5.5 0 0 0-7.8 7.8l1 1.1L12 21l7.8-7.5 1-1.1a5.5 5.5 0 0 0 0-7.8z")
+    val BookmarkFull = fill("BookmarkFull", "M6 3h12v18l-6-4.5L6 21z")
+    val Up = stroke("Up", "M6 15l6-6 6 6")
+    val Mic = stroke("Mic", "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3")
+    val Eye = stroke("Eye", "M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z")
+    val Stop = fill("Stop", "M6 6h12v12H6z")
+    val SkipPrevious = fill("SkipPrevious", "M19 4.5v15a1 1 0 0 1-1.5.86L7 14v5.5H5v-15h2V10l10.5-6.36A1 1 0 0 1 19 4.5z")
+
     private fun stroke(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(
         addPathNodes(path), stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
     ).build()
