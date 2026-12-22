@@ -1,0 +1,7 @@
+<resources>
+    <string name="widget_name">Continue watching</string>
+    <string name="widget_description">Pick up where you left off.</string>
+    <string name="widget_empty">What you start watching shows up here.</string>
+    <string name="channel_downloads">Downloads</string>
+    <string name="channel_episodes">New episodes</string>
+</resources>
