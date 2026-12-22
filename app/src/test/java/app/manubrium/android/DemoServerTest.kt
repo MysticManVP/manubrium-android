@@ -6,6 +6,9 @@ import android.media.MediaFormat
 import androidx.media3.common.MimeTypes
 import androidx.test.core.app.ApplicationProvider
 import app.manubrium.android.core.*
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowHardware
+import coil3.request.crossfade
 import app.manubrium.android.player.Trickplay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +133,35 @@ class DemoServerTest {
         val saved = run { graph.api.item(movie.id) }.userData!!.playbackPositionTicks / TICKS_PER_MS
         run { graph.api.setResumePoint(movie.id, 0) }
         assertTrue("saved $saved, was at $at", kotlin.math.abs(saved - at) < 2000)
+    }
+
+    /** Pictures of the app with real artwork, for looking at and for the README. */
+    @Test
+    fun looks() {
+        assumeTrue(System.getenv("shots") != null)
+        org.robolectric.RuntimeEnvironment.setQualifiers("w400dp-h860dp-port-xhdpi")
+        window.configurationChange(window.get().resources.configuration)
+        // the newer decoder and hardware pictures don't work off a device
+        coil3.SingletonImageLoader.setUnsafe(
+            graph.imageLoader().newBuilder().allowHardware(false).crossfade(false).components(
+                coil3.ComponentRegistry.Builder().add(OkHttpNetworkFetcherFactory(callFactory = { graph.http })).add(coil3.decode.BitmapFactoryDecoder.Factory()).build(),
+            ).build(),
+        )
+        fun settle() {
+            val end = System.nanoTime() + 5_000_000_000L
+            while (System.nanoTime() < end) {
+                ShadowLooper.idleMainLooper(20, java.util.concurrent.TimeUnit.MILLISECONDS)
+                Thread.sleep(10)
+            }
+        }
+        settle()
+        shoot("demo-home")
+        graph.navigator.to(app.manubrium.android.ui.nav.DetailsRoute(movie().id))
+        settle()
+        shoot("demo-movie")
+        graph.navigator.tab(app.manubrium.android.ui.nav.LibraryRoute())
+        settle()
+        shoot("demo-library")
     }
 
     @Test

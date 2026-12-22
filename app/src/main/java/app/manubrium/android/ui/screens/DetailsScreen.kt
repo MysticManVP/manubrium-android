@@ -43,6 +43,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -166,14 +168,16 @@ private fun Page(graph: Graph, given: Item, full: Boolean, card: Item?, seasonId
     val poster = graph.poster(item, 600)
     val backdrop = graph.api.image(item, ImageType.Backdrop, backdropWidth(m))
     val under = card?.let { graph.poster(it) }
+    // the page takes on a little of the artwork's colour, fading out further down
+    val tone = remember(item.id, poster?.blurhash, backdrop?.blurhash) { toneOf(Blurhash.average(poster?.blurhash ?: backdrop?.blurhash)) }
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to tone, 0.55f to tone, 1f to Bg))) {
         val gridColumns = columnsFor(maxWidth - m.side * 2, gridMin(), m.gapX)
         val full = maxWidth
         if (!m.compact) {
             ServerImage(backdrop ?: poster, Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Bg.copy(alpha = 0.92f), 0.5f to Bg.copy(alpha = 0.75f), 1f to Bg.copy(alpha = 0.4f))))
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Bg.copy(alpha = 0.3f), 0.75f to Bg.copy(alpha = 0.92f), 1f to Bg)))
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to tone.copy(alpha = 0.92f), 0.5f to tone.copy(alpha = 0.72f), 1f to tone.copy(alpha = 0.25f))))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to tone.copy(alpha = 0.2f), 0.75f to tone.copy(alpha = 0.92f), 1f to Bg)))
         }
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = pagePadding().calculateBottomPadding())) {
             item("head") {
@@ -182,7 +186,7 @@ private fun Page(graph: Graph, given: Item, full: Boolean, card: Item?, seasonId
                         val art = Modifier.fillMaxWidth().height(full * 0.62f)
                         Box(art.graphicsLayer { if (list.firstVisibleItemIndex == 0) translationY = list.firstVisibleItemScrollOffset * 0.5f }) {
                             ServerImage(backdrop ?: poster, Modifier.fillMaxSize())
-                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Bg.copy(alpha = 0.35f), 0.4f to Color.Transparent, 1f to Bg)))
+                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Bg.copy(alpha = 0.35f), 0.35f to Color.Transparent, 0.75f to tone.copy(alpha = 0.7f), 1f to tone)))
                         }
                         Row(Modifier.padding(horizontal = m.side).padding(top = full * 0.62f - 64.dp).fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.Bottom) {
                             BigPoster(item, poster, under, rowKey, Modifier.width(112.dp))
@@ -216,6 +220,18 @@ private fun Page(graph: Graph, given: Item, full: Boolean, card: Item?, seasonId
         }
         if (!m.tv) BackButton({ graph.navigator.back() }, Modifier.statusBarsPadding().padding(8.dp))
     }
+}
+
+/** Dark enough for text whatever the artwork is. */
+private fun toneOf(color: Color?): Color {
+    if (color == null) return Bg
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(color.toArgb(), hsv)
+    // grey artwork gives no colour, only fog
+    val strength = (hsv[1] / 0.35f).coerceAtMost(1f)
+    hsv[1] = (hsv[1] * 1.2f).coerceAtMost(0.72f)
+    hsv[2] = 0.18f
+    return lerp(Bg, Color(android.graphics.Color.HSVToColor(hsv)), 0.85f * strength)
 }
 
 private class PageState(
@@ -280,7 +296,7 @@ private fun Facts(graph: Graph, s: PageState) {
     val m = LocalMetrics.current
     var why by remember { mutableStateOf(false) }
     val badges = if (item.playable) mediaBadges(item) else emptyList()
-    if (badges.isNotEmpty() || s.method != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+    if (badges.isNotEmpty() || s.method != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         for (b in badges) Chip(b, ChipKind.Outline)
         s.method?.let { MethodChip(it) { why = true } }
     }
@@ -405,7 +421,10 @@ private fun Actions(graph: Graph, s: PageState, onInfo: () -> Unit) {
         if (s.full && !item.isFolder || item.listable) add(Toggle("More", Icons.More, null, TextMain, { more = true }))
     }
     if (m.compact) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { main() }
+        if (playable && ticks > 0 && item.mediaSources.size <= 1 && LocalDensity.current.fontScale < 1.3f) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AppButton("Resume ${progressOf(item).roundToInt()}%", { start(false) }, Modifier.weight(1f), ButtonKind.Primary, Icons.Play)
+            AppButton("From start", { start(true) }, Modifier.weight(0.8f), icon = Icons.Replay)
+        } else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { main() }
         val columns = if (LocalDensity.current.fontScale >= 1.3f) 3 else round.size
         for (row in round.chunked(columns)) Row(Modifier.fillMaxWidth()) { for (t in row) ActionColumn(t, Modifier.weight(1f)) }
     } else FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {

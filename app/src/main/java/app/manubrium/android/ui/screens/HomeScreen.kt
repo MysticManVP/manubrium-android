@@ -76,6 +76,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -143,17 +145,18 @@ fun HomeScreen(graph: Graph) {
             Problem { retry(); hero.retry() }
             if (ready > 0) AppButton("Watch your downloads ($ready)", { graph.navigator.tab(DownloadsRoute) }, kind = ButtonKind.Primary)
         }
-        if (m.compact) HomeBar(graph, 1f)
+        if (m.compact) HomeBar(graph) { 1f }
         return
     }
 
     val slides = hero.value.orEmpty()
     val heroGone = hero.value != null && slides.isEmpty() || hero.value == null && hero.error != null
+    val heroShows by remember { derivedStateOf { list.firstVisibleItemIndex == 0 } }
     PullToRefreshBox(pulled, { pulled = true; retry() }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = pagePadding().calculateBottomPadding())) {
             item("hero") {
                 if (heroGone) Box(Modifier.statusBarsPadding().height(if (m.compact) 72.dp else 24.dp))
-                else Hero(graph, slides, list.firstVisibleItemIndex == 0)
+                else Hero(graph, slides, heroShows)
             }
             val resumed = resume.value?.filter { it.id !in hidden }
             // both or neither, so the rows below don't jump
@@ -175,7 +178,7 @@ fun HomeScreen(graph: Graph) {
     }
     if (m.compact) {
         val solid by remember { derivedStateOf { if (list.firstVisibleItemIndex > 0) 1f else (list.firstVisibleItemScrollOffset / 300f).coerceAtMost(1f) } }
-        HomeBar(graph, solid)
+        HomeBar(graph) { solid }
     }
 }
 
@@ -183,13 +186,13 @@ internal val RowGap = Modifier.padding(bottom = 24.dp)
 
 /** Name, Watch together and accounts, over the banner on phones. Wider windows have these in the rail. */
 @Composable
-private fun HomeBar(graph: Graph, solid: Float) {
+private fun HomeBar(graph: Graph, solid: () -> Float) {
     val together by graph.together.state.collectAsStateWithLifecycle()
     val account by graph.accounts.active.collectAsStateWithLifecycle()
     val group = together.group != null
     Box(Modifier.fillMaxWidth()) {
-        Box(Modifier.fillMaxWidth().height(140.dp).background(Brush.verticalGradient(listOf(Bg.copy(alpha = 0.7f * (1 - solid)), Color.Transparent))))
-        Row(Modifier.fillMaxWidth().background(Bg.copy(alpha = 0.94f * solid)).statusBarsPadding().padding(start = 16.dp, end = 8.dp).height(56.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Box(Modifier.fillMaxWidth().height(140.dp).graphicsLayer { alpha = 1 - solid() }.background(Brush.verticalGradient(listOf(Bg.copy(alpha = 0.7f), Color.Transparent))))
+        Row(Modifier.fillMaxWidth().drawBehind { drawRect(Bg, alpha = 0.94f * solid()) }.statusBarsPadding().padding(start = 16.dp, end = 8.dp).height(56.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             BrandMark(Modifier.size(28.dp))
             Text("Manubrium", Modifier.weight(1f), style = Type.Heading)
             IconBtn(Icons.Users, if (group) "Watch together, in a group" else "Watch together", { graph.navigator.open(AppSheet.Together) }, tint = if (group) Accent else TextMain)
@@ -226,7 +229,7 @@ private fun Hero(graph: Graph, items: List<Item>, onScreen: Boolean) {
     val filled = remember { mutableFloatStateOf(0f) }
     val touched by pager.interactionSource.collectIsDraggedAsState()
     val awake = LocalLifecycleOwner.current.lifecycle.currentStateAsState().value.isAtLeast(Lifecycle.State.RESUMED)
-    val playing = graph.playback.state.collectAsStateWithLifecycle().value.active
+    val playing by remember { graph.playback.state.map { it.active }.distinctUntilChanged() }.collectAsStateWithLifecycle(false)
     val spoken = remember { (context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager).isTouchExplorationEnabled }
     val running by rememberUpdatedState(n > 1 && !stopped && !touched && onScreen && awake && !playing && !spoken)
 

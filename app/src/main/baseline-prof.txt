@@ -1,0 +1,14 @@
+# Compiled when the app is installed, so the first start and first scroll are already smooth.
+# The libraries bring rules of their own.
+Lapp/manubrium/android/**;
+HSPLapp/manubrium/android/**;->**(**)**
+HSPLcoil3/**;->**(**)**
+HSPLokhttp3/**;->**(**)**
+HSPLokio/**;->**(**)**
+HSPLkotlinx/serialization/**;->**(**)**
+HSPLandroidx/navigation/**;->**(**)**
+Lcoil3/**;
+Lokhttp3/**;
+Lokio/**;
+Lkotlinx/serialization/**;
+Landroidx/navigation/**;

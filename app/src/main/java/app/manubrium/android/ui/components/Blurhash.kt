@@ -2,6 +2,7 @@ package app.manubrium.android.ui.components
 
 import android.graphics.Bitmap
 import android.util.LruCache
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlin.math.PI
@@ -20,6 +21,12 @@ object Blurhash {
 
     fun image(hash: String): ImageBitmap? = seen.get(hash) ?: pixels(hash, SIZE, SIZE)?.let {
         Bitmap.createBitmap(it, SIZE, SIZE, Bitmap.Config.ARGB_8888).asImageBitmap().also { image -> seen.put(hash, image) }
+    }
+
+    /** The picture's average colour, which the text starts with. */
+    fun average(hash: String?): Color? {
+        if (hash == null || hash.length < 6 || hash.any { it !in DIGITS }) return null
+        return Color(0xFF000000.toInt() or hash.substring(2, 6).fold(0) { n, c -> n * 83 + DIGITS.indexOf(c) })
     }
 
     /** ARGB pixels, or null if the text isn't a blurhash. */

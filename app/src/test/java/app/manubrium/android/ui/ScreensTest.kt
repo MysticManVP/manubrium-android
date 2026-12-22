@@ -117,7 +117,7 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
         open(route = LibraryRoute(), tab = true)
         waitFor("1,204 items")
         shoot("library")
-        rule.onNodeWithText("Filters").performScrollTo().performClick()
+        if (size == "phone" || size == "large") rule.onNodeWithContentDescription("Filters").performClick() else rule.onNodeWithText("Filters").performScrollTo().performClick()
         waitFor("Mystery")
         shoot("library-filters")
         rule.onAllNodesWithText("Mystery")[0].performClick()

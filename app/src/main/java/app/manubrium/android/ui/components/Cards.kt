@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -44,10 +45,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -87,6 +92,19 @@ fun Modifier.flyingPoster(rowKey: String?, id: String): Modifier {
 }
 
 // ---------- on the picture ----------
+
+/** Keeps the button and the progress bar readable on bright pictures. */
+private val ThumbShade = Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0x99000000))
+
+/** A fine light edge, so dark artwork doesn't melt into the background. */
+private fun Modifier.hairline(shape: Shape) = drawWithCache {
+    val outline = shape.createOutline(size, layoutDirection, this)
+    val line = Stroke(1.dp.toPx() * 2)
+    onDrawWithContent {
+        drawContent()
+        drawOutline(outline, Color(0x17FFFFFF), style = line)
+    }
+}
 
 @Composable
 fun BoxScope.WatchedBadge(item: Item) {
@@ -139,7 +157,7 @@ private fun CardFrame(
                 }
             },
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(ratio).focusRing(source, shape).then(if (ratio < 1) Modifier.flyingPoster(rowKey, item.id) else Modifier).clip(shape), content = art)
+        Box(Modifier.fillMaxWidth().aspectRatio(ratio).focusRing(source, shape).then(if (ratio < 1) Modifier.flyingPoster(rowKey, item.id) else Modifier).clip(shape).hairline(shape), content = art)
         Column(Modifier.padding(top = 8.dp).clearAndSetSemantics {}) {
             Text(titleOf(item), color = if (tv && !focused) Muted else TextMain, style = Type.CardTitle, maxLines = lines, overflow = TextOverflow.Ellipsis)
             Text(subtitleOf(item), color = Dim, style = Type.CardSub, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -160,6 +178,7 @@ fun PosterCard(graph: Graph, item: Item, modifier: Modifier = Modifier, rowKey: 
 fun ThumbCard(graph: Graph, item: Item, modifier: Modifier = Modifier, inContinueWatching: Boolean = false) {
     CardFrame(graph, item, modifier, 16 / 9f, Radius.Thumb, null, inContinueWatching, null) {
         ServerImage(graph.thumb(item), Modifier.fillMaxSize(), titleOf(item))
+        Box(Modifier.fillMaxSize().background(ThumbShade))
         WatchedBadge(item)
         val percent = progressOf(item)
         val above = if (percent > 0 && percent < 100) 18.dp else 6.dp
@@ -169,7 +188,7 @@ fun ThumbCard(graph: Graph, item: Item, modifier: Modifier = Modifier, inContinu
                 .combinedClickable(onClick = { graph.play(item) }).semantics { hideFromAccessibility() },
             Alignment.Center,
         ) {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(Color.White), Alignment.Center) { Icon(Icons.Play, null, Modifier.size(20.dp), Ink) }
+            Box(Modifier.size(36.dp).clip(CircleShape).background(Color(0x99101218)).border(1.dp, Color(0x40FFFFFF), CircleShape), Alignment.Center) { Icon(Icons.Play, null, Modifier.size(18.dp), Color.White) }
         }
         ProgressLine(item)
     }

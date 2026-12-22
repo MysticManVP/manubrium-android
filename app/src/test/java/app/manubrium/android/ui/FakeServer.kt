@@ -99,7 +99,7 @@ class FakeServer : Dispatcher() {
 /** An app wired to [server], with stand-ins for everything that needs a real device. */
 fun testGraph(app: Application, server: FakeServer, signedIn: Boolean = true): Graph {
     val graph = Graph(app)
-    val account = Account(server.address, "Home server", "u1", "Robin", deviceId = "test", token = "test")
+    val account = Account(server.address, "Home server", "u1", "Robin", userImageTag = "t", deviceId = "test", token = "test")
     val accounts = MutableStateFlow(if (signedIn) listOf(account) else emptyList())
     val active = MutableStateFlow(if (signedIn) account else null)
     graph.swap("accounts", fake<Accounts>("getAll" to { accounts }, "getActive" to { active }, "deviceIdForSignIn" to { "test" }))

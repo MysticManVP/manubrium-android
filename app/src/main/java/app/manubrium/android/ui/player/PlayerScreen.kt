@@ -101,7 +101,8 @@ fun PlayerScreen(graph: Graph, inPictureInPicture: Boolean, onClose: () -> Unit)
     val upright = metrics.window.height > metrics.window.width && !metrics.tv
     val panel = upright && metrics.compact && state.videoHeight <= state.videoWidth
 
-    val position by produceState(playback.positionMs(), player) {
+    // read only by the parts that show it, so the rest isn't rebuilt four times a second
+    val clock = produceState(playback.positionMs(), player) {
         while (true) {
             value = playback.positionMs()
             delay(250)
@@ -311,11 +312,15 @@ fun PlayerScreen(graph: Graph, inPictureInPicture: Boolean, onClose: () -> Unit)
     }
 
     // ---------- parts that can be skipped, and what comes next ----------
-    val ticks = position * TICKS_PER_MS
-    val skippable = state.segments.find { it.type in listOf("Intro", "Recap", "Preview", "Commercial") && ticks >= it.startTicks && ticks < it.endTicks - 2 * TICKS_PER_SECOND }
+    val skippable by remember(state.segments, settings.autoSkipIntro, group.group != null) { derivedStateOf {
+        val ticks = clock.value * TICKS_PER_MS
+        state.segments.find { it.type in listOf("Intro", "Recap", "Preview", "Commercial") && ticks >= it.startTicks && ticks < it.endTicks - 2 * TICKS_PER_SECOND }
         ?.takeIf { it.type != "Intro" || !settings.autoSkipIntro || group.group != null }
-    val remaining = state.durationMs - position
-    val upNext = state.next?.takeIf { state.durationMs > 120_000 && !hideNext && (remaining < 30_000 || state.segments.any { s -> s.type == "Outro" && ticks >= s.startTicks }) }
+    } }
+    val upNext by remember(state.segments, state.next, state.durationMs, hideNext) { derivedStateOf {
+        val left = state.durationMs - clock.value
+        state.next?.takeIf { state.durationMs > 120_000 && !hideNext && (left < 30_000 || state.segments.any { s -> s.type == "Outro" && clock.value * TICKS_PER_MS >= s.startTicks }) }
+    } }
 
     Box(Modifier.fillMaxSize().background(if (panel) Bg else Color.Black).onPreviewKeyEvent(::onKey).focusRequester(root).focusable()) {
         Column(Modifier.fillMaxSize()) {
@@ -341,7 +346,7 @@ fun PlayerScreen(graph: Graph, inPictureInPicture: Boolean, onClose: () -> Unit)
 
                     androidx.compose.animation.AnimatedVisibility(controls && !locked, enter = fadeIn(tween(350)), exit = fadeOut(tween(350))) {
                         Overlay(
-                            graph, state, group, position, scrub, { scrub = it; poked++ }, chapters, trickplay, panel, playButton, sideways, fill,
+                            graph, state, group, clock, scrub, { scrub = it; poked++ }, chapters, trickplay, panel, playButton, sideways, fill,
                             onBack = ::leave, onMenu = { menu = it }, onLock = { locked = true; controls = false }, onRotate = { sideways = !sideways }, onFill = { fill = !fill },
                         )
                     }
@@ -350,12 +355,14 @@ fun PlayerScreen(graph: Graph, inPictureInPicture: Boolean, onClose: () -> Unit)
                         poke()
                     }
                     if (scrub != null && !controls) Box(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(horizontal = 24.dp)) {
-                        SeekBar(position, state.durationMs, playback.bufferedMs(), chapters, state.segments, trickplay, scrub, {}, {})
+                        SeekBar(clock.value, state.durationMs, playback.bufferedMs(), chapters, state.segments, trickplay, scrub, {}, {})
                     }
                     if (!locked) Box(Modifier.align(Alignment.BottomEnd).then(if (panel) Modifier.padding(12.dp) else Modifier.safeDrawingPadding().padding(end = 24.dp, bottom = if (controls) 128.dp else 32.dp))) {
+                        val next = upNext
+                        val part = skippable
                         when {
-                            upNext != null -> UpNext(graph, upNext, if (settings.autoplayNext) remaining else null, metrics.tv && !controls, { hideNext = true }) { playback.playNext() }
-                            skippable != null -> SkipButton("Skip ${skippable.type.lowercase()}", metrics.tv && !controls) { playback.seekTo(skippable.endTicks / TICKS_PER_MS) }
+                            next != null -> UpNext(graph, next, if (settings.autoplayNext) ({ state.durationMs - clock.value }) else null, metrics.tv && !controls, { hideNext = true }) { playback.playNext() }
+                            part != null -> SkipButton("Skip ${part.type.lowercase()}", metrics.tv && !controls) { playback.seekTo(part.endTicks / TICKS_PER_MS) }
                         }
                     }
                 }
@@ -472,12 +479,16 @@ private fun GroupBadge(group: Together.State) {
     Text(if (group.waiting) "Waiting for everyone" else "Together · ${g.participants.size.coerceAtLeast(1)}", Modifier.clip(Radius.Chip).background(AccentSoft).padding(horizontal = 8.dp, vertical = 4.dp), AccentText, style = Type.Chip, maxLines = 1)
 }
 
+/** Something that shows the time: rebuilt by itself, not with everything around it. */
+@Composable
+private fun OnClock(content: @Composable () -> Unit) = content()
+
 private fun titleOf(item: Item?) = if (item?.type == "Episode") item.seriesName ?: item.name else item?.name.orEmpty()
 private fun subtitleOf(item: Item?) = if (item?.type == "Episode") "${episodeLabel(item)} · ${item.name}" else item?.productionYear?.toString().orEmpty()
 
 @Composable
 private fun Overlay(
-    graph: Graph, state: PlaybackState, group: Together.State, position: Long, scrub: Long?, onScrub: (Long?) -> Unit,
+    graph: Graph, state: PlaybackState, group: Together.State, clock: State<Long>, scrub: Long?, onScrub: (Long?) -> Unit,
     chapters: List<app.manubrium.android.player.ChapterMark>, trickplay: Trickplay?, panel: Boolean, playButton: FocusRequester, sideways: Boolean, fill: Boolean,
     onBack: () -> Unit, onMenu: (PlayerMenu) -> Unit, onLock: () -> Unit, onRotate: () -> Unit, onFill: () -> Unit,
 ) {
@@ -513,10 +524,9 @@ private fun Overlay(
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().widthIn(max = 1200.dp).padding(bottom = if (panel) 0.dp else 12.dp)) {
             var left by rememberSaveable { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                val shown = scrub ?: position
-                Text(clock(shown), style = Type.Meta.tabular())
-                SeekBar(position, state.durationMs, playback.bufferedMs(), chapters, state.segments, trickplay, scrub, onScrub, playback::seekTo, Modifier.weight(1f))
-                Text(if (left) "−" + clock(state.durationMs - shown) else clock(state.durationMs), Modifier.clickable(onClickLabel = "Switch between total and remaining time") { left = !left }.padding(vertical = 12.dp), Muted, style = Type.Meta.tabular())
+                OnClock { Text(clock(scrub ?: clock.value), style = Type.Meta.tabular()) }
+                Box(Modifier.weight(1f)) { OnClock { SeekBar(clock.value, state.durationMs, playback.bufferedMs(), chapters, state.segments, trickplay, scrub, onScrub, playback::seekTo) } }
+                OnClock { Text(if (left) "−" + clock(state.durationMs - (scrub ?: clock.value)) else clock(state.durationMs), Modifier.clickable(onClickLabel = "Switch between total and remaining time") { left = !left }.padding(vertical = 12.dp), Muted, style = Type.Meta.tabular()) }
                 if (panel) RoundButton(Icons.Rotate, "Turn sideways", onClick = onRotate)
             }
             if (!panel) Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
@@ -532,7 +542,7 @@ private fun Overlay(
                     RoundButton(Icons.More, "More") { onMenu(PlayerMenu.More) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (state.durationMs > 0 && !metrics.compact) Text("Ends ${endsAt(((state.durationMs - position) / state.speed).toLong())}", color = Dim, style = Type.CardSub)
+                    if (state.durationMs > 0 && !metrics.compact) OnClock { Text("Ends ${endsAt(((state.durationMs - clock.value) / state.speed).toLong())}", color = Dim, style = Type.CardSub) }
                     if (state.next != null) RoundButton(Icons.SkipNext, "Next episode") { playback.playNext() }
                     if (!metrics.tv) {
                         RoundButton(if (fill) Icons.ExitFullscreen else Icons.Fullscreen, if (fill) "Fit the screen" else "Fill the screen", onClick = onFill)
@@ -608,13 +618,13 @@ private fun SkipButton(text: String, focus: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun UpNext(graph: Graph, item: Item, remainingMs: Long?, focus: Boolean, onHide: () -> Unit, onPlay: () -> Unit) {
+private fun UpNext(graph: Graph, item: Item, remainingMs: (() -> Long)?, focus: Boolean, onHide: () -> Unit, onPlay: () -> Unit) {
     val requester = remember { FocusRequester() }
     LaunchedEffect(focus) { if (focus) runCatching { requester.requestFocus() } }
     Row(Modifier.widthIn(max = 360.dp).clip(Radius.Panel).background(PlayerGlass).padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         ServerImage(graph.api.image(item, width = 400), Modifier.width(120.dp).aspectRatio(16f / 9).clip(Radius.Field))
         Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
-            Text("Up next" + (remainingMs?.takeIf { it > 0 }?.let { " · ${it / 1000 + 1}s" } ?: ""), color = Dim, style = Type.CardSub.tabular())
+            OnClock { Text("Up next" + (remainingMs?.invoke()?.takeIf { it > 0 }?.let { " · ${it / 1000 + 1}s" } ?: ""), color = Dim, style = Type.CardSub.tabular()) }
             Text(listOf(episodeLabel(item), item.name).filter { it.isNotEmpty() }.joinToString(" · "), style = Type.CardTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Button(onPlay, Modifier.height(40.dp).focusRequester(requester)) { Text("Play now", style = Type.CardTitle) }
         }

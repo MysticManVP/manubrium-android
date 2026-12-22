@@ -301,12 +301,18 @@ fun LibraryScreen(graph: Graph, id: String?) {
                     }
                 }
                 stickyHeader(contentType = "tools") {
+                    val pinned by remember { derivedStateOf { grid.firstVisibleItemIndex > 0 } }
                     // over the cards that scroll under it, out to the edges
                     Row(
-                        Modifier.graphicsLayer { clip = false }.background(Bg).padding(top = if (grid.firstVisibleItemIndex > 0) top.calculateTopPadding() - 16.dp else 0.dp).fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        Modifier.graphicsLayer { clip = false }.background(Bg).padding(top = if (pinned) top.calculateTopPadding() - 16.dp else 0.dp).fillMaxWidth(),
                         Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
                     ) {
-                        Segmented(Show.entries.map { it to it.label }, query.show, { change(query.copy(show = it)) })
+                        Row(Modifier.weight(1f, fill = false).clip(Radius.Pill).horizontalScroll(rememberScrollState())) { Segmented(Show.entries.map { it to it.label }, query.show, { change(query.copy(show = it)) }) }
+                        if (m.compact) {
+                            IconBtn(Icons.Sort, "Sort by, now ${query.sort.label}", { sorting = true }, background = Surface)
+                            IconBtn(Icons.Filter, if (query.filters > 0) "Filters, ${query.filters} on" else "Filters", { filtering = true; model.loadChoices() }, tint = if (query.filters > 0) Ink else TextMain, background = if (query.filters > 0) Accent else Surface)
+                            return@Row
+                        }
                         AppButton(query.sort.label, { sorting = true }, icon = Icons.Sort, small = true)
                         AppButton(if (query.filters > 0) "Filters · ${query.filters}" else "Filters", { filtering = !filtering; model.loadChoices() }, if (query.filters > 0) Modifier.border(1.dp, Accent, Radius.Pill) else Modifier, icon = Icons.Filter, small = true)
                     }

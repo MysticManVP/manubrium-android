@@ -20,9 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -31,6 +28,24 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import app.manubrium.android.ui.components.focusRing
+import app.manubrium.android.ui.components.pressScale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -241,16 +256,41 @@ private fun BarText(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f)), content = content)
 }
 
+/** The tab being used, also while on a page opened from it. */
+@Composable
+private fun NavHostController.tabInUse(): Tab {
+    var last by rememberSaveable { mutableIntStateOf(0) }
+    val now = TABS.indexOfFirst { isAt(it) }
+    if (now >= 0 && now != last) SideEffect { last = now }
+    return TABS[if (now >= 0) now else last]
+}
+
 @Composable
 private fun BottomBar(graph: Graph, nav: NavHostController) {
-    NavigationBar(containerColor = Bg2, tonalElevation = 0.dp) {
-        for (tab in TABS) NavigationBarItem(
-            selected = nav.isAt(tab),
-            onClick = nav.opens(graph, tab),
-            icon = { TabIcon(graph, tab) },
-            label = { Text(tab.name, style = Type.Chip) },
-            colors = NavigationBarItemDefaults.colors(selectedIconColor = TextMain, selectedTextColor = TextMain, indicatorColor = Selected, unselectedIconColor = Muted, unselectedTextColor = Muted),
-        )
+    val current = nav.tabInUse()
+    Column(Modifier.fillMaxWidth().background(Bg2)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Border))
+        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 6.dp, bottom = 4.dp).selectableGroup()) {
+            for (tab in TABS) {
+                val on = tab === current
+                val color by animateColorAsState(if (on) TextMain else Muted, tween(200), label = "tab")
+                val pill by animateFloatAsState(if (on) 1f else 0f, tween(if (LocalReducedMotion.current) 0 else 250, easing = Ease), label = "pill")
+                val source = remember { MutableInteractionSource() }
+                Column(
+                    Modifier.weight(1f).pressScale(source, 0.94f).focusRing(source, Radius.Field).selectable(on, source, null, role = Role.Tab, onClick = nav.opens(graph, tab)),
+                    Arrangement.spacedBy(3.dp), Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier.size(56.dp, 30.dp).drawBehind {
+                            val w = size.width * (0.6f + 0.4f * pill)
+                            drawRoundRect(Selected, Offset((size.width - w) / 2, 0f), Size(w, size.height), CornerRadius(size.height / 2), alpha = pill)
+                        },
+                        Alignment.Center,
+                    ) { CompositionLocalProvider(LocalContentColor provides color) { TabIcon(graph, tab) } }
+                    Text(tab.name, color = color, style = Type.Chip, maxLines = 1)
+                }
+            }
+        }
     }
 }
 
