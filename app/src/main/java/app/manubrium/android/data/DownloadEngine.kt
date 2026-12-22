@@ -1,5 +1,6 @@
 package app.manubrium.android.data
 
+import app.manubrium.android.core.DownloadQuality
 import app.manubrium.android.core.DownloadStatus
 import app.manubrium.android.core.Item
 import app.manubrium.android.core.MediaSegment
@@ -69,7 +70,17 @@ internal data class SavedDownload(
     val unsent: Boolean = false,
     /** Watched to the end on this device, so smart downloads may replace it. */
     val finishedHere: Boolean = false,
+    /** Null: the original file. */
+    val quality: DownloadQuality? = null,
+    /** The one sound track a converted copy keeps. */
+    val audioIndex: Int? = null,
+    /** Whole pieces of a converted copy already in the file; [received] is their length. */
+    val pieces: Int = 0,
+    val piecesTotal: Int = 0,
 )
+
+/** Where the server's playlist for a converted copy is, and the play session it belongs to. Paths on the account's server, without keys. */
+internal class Conversion(val playlist: String, val playSessionId: String?)
 
 /** What a download needs to talk to its server. */
 internal class Access(val server: String, val header: String)
@@ -85,6 +96,10 @@ internal class DownloadEngine(
     private val folder: (SavedDownload) -> DownloadFolder,
     /** Null while the account isn't signed in. */
     private val access: (account: String) -> Access?,
+    /** Asks the server to convert. A new session each time: a stopped one is gone. Throws IOException. */
+    private val convert: suspend (SavedDownload) -> Conversion = { throw IOException("Not available") },
+    /** Tells the server to stop converting. */
+    private val stopConverting: suspend (SavedDownload, playSessionId: String?) -> Unit = { _, _ -> },
     private val retryMs: List<Long> = listOf(2000, 5000, 15_000, 30_000, 60_000),
     /** Always leave this much of the disk free. */
     private val spare: Long = 1L shl 30,

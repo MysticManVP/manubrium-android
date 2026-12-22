@@ -4,6 +4,7 @@ import androidx.media3.common.Player
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
 
 // The contracts between features. Each has one implementation in data/ or player/, made by Graph.
@@ -242,6 +243,24 @@ interface Casting {
 
 // ---------- downloads ----------
 
+/** A smaller version the server makes. [bitrate]: picture and sound together, in bits per second. */
+@Serializable
+data class DownloadQuality(val name: String, val maxHeight: Int, val bitrate: Long)
+
+/** One line of the download menu, for one title or many. */
+data class DownloadOption(
+    /** Null: the original files. */
+    val quality: DownloadQuality?,
+    /** Average of all titles, in bits per second; 0 if unknown. */
+    val bitrate: Long,
+    /** All titles together, in bytes; 0 if unknown. */
+    val size: Long,
+    /** False: worked out from bitrate and length, so shown with "about". */
+    val exact: Boolean,
+    /** Why it can't be picked, or null. */
+    val problem: String? = null,
+)
+
 enum class DownloadStatus { Queued, Waiting, Downloading, Paused, Done, Error }
 
 data class Download(
@@ -261,8 +280,13 @@ data class Download(
     val played: Boolean = false,
     /** Part name ("video", "poster", "sub-3", "ass-3", "font-1") to its content or file Uri. */
     val parts: Map<String, String> = emptyMap(),
+    /** Null: the original file. Otherwise [size] is a guess until it is done. */
+    val quality: DownloadQuality? = null,
+    /** A converted copy arrives in pieces: how many are here, of how many. 0 = not known yet, or an original. */
+    val pieces: Int = 0,
+    val piecesTotal: Int = 0,
 ) {
-    val percent: Int get() = if (size > 0) (received * 100 / size).toInt().coerceIn(0, 100) else 0
+    val percent: Int get() = if (piecesTotal > 0) (pieces * 100L / piecesTotal).toInt().coerceIn(0, 100) else if (size > 0) (received * 100 / size).toInt().coerceIn(0, 100) else 0
 }
 
 /** Original files with their subtitles, kept for watching without a connection. */
@@ -271,8 +295,14 @@ interface Downloads {
     val list: StateFlow<List<Download>>
     fun start()
 
-    /** Throws with a reason to show if it can't be played offline. */
-    suspend fun add(itemId: String)
+    /** [quality] null: the original file. Throws with a reason to show if it can't be played offline. */
+    suspend fun add(itemId: String, quality: DownloadQuality? = null)
+
+    /**
+     * What [items] would take together: the original first, then each smaller version that really is
+     * smaller. Episodes must come with their media sources; missing ones are looked up.
+     */
+    suspend fun options(items: List<Item>): List<DownloadOption>
     fun pause(id: String)
     fun resume(id: String)
     suspend fun remove(id: String)

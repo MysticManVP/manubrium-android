@@ -5,6 +5,8 @@ import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.core.net.toUri
 import app.manubrium.android.core.Download
+import app.manubrium.android.core.DownloadOption
+import app.manubrium.android.core.DownloadQuality
 import app.manubrium.android.core.DownloadStatus
 import app.manubrium.android.core.Downloads
 import app.manubrium.android.core.Graph
@@ -94,7 +96,7 @@ private fun place(item: Item) = (item.parentIndexNumber ?: 0) * 10_000 + (item.i
 internal fun nextEpisode(item: Item, others: List<Item>): Item? =
     if (item.type != "Episode") null else others.filter { it.seriesId == item.seriesId && place(it) > place(item) }.minByOrNull(::place)
 
-private fun SavedDownload.toDownload() = Download(id, account, itemId, item, source, segments, size, received, status, error, addedAt, positionTicks, played, parts)
+private fun SavedDownload.toDownload() = Download(id, account, itemId, item, source, segments, size, received, status, error, addedAt, positionTicks, played, parts, quality, pieces, piecesTotal)
 
 class DownloadStore(private val graph: Graph) : Downloads {
     private val files = File(graph.app.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: graph.app.filesDir, "Manubrium")
@@ -137,7 +139,9 @@ class DownloadStore(private val graph: Graph) : Downloads {
         if (engine.needsWork() || (restart && busy)) DownloadWorker.enqueue(graph.app, graph.settings.now.downloadOnWifiOnly)
     }
 
-    override suspend fun add(itemId: String) = coroutineScope {
+    override suspend fun options(items: List<Item>): List<DownloadOption> = emptyList() // STUB
+
+    override suspend fun add(itemId: String, quality: DownloadQuality?) = coroutineScope {
         loading.join()
         val account = graph.accounts.active.value ?: throw SignedOutException()
         val id = downloadId(account.key, itemId)
