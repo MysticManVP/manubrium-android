@@ -76,6 +76,9 @@ internal fun downloadOptions(items: List<Item>): List<DownloadOption> {
     }
 }
 
+/** Never more than the file has to begin with: a small episode in a big season would only grow. */
+internal fun DownloadQuality.within(source: MediaSource): DownloadQuality = copy(bitrate = minOf(bitrate, source.bitrate?.takeIf { it > 0 } ?: bitrate))
+
 /** Asks for nothing but conversion: h264 and stereo aac in ts pieces over HLS, no bigger than [quality]. */
 private fun downloadProfile(quality: DownloadQuality): Profile {
     val limit = quality.bitrate.toInt()

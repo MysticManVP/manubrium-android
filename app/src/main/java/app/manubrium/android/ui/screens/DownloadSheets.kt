@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.manubrium.android.core.DownloadOption
 import app.manubrium.android.core.DownloadQuality
+import app.manubrium.android.core.DownloadStatus
 import app.manubrium.android.core.Graph
 import app.manubrium.android.core.Item
 import app.manubrium.android.core.ItemsPage
@@ -124,11 +125,12 @@ fun SeasonsSheet(graph: Graph, series: Item, seasons: List<Item>, onClose: () ->
     val have = downloads.mapTo(HashSet()) { it.itemId }
     // what would be downloaded from each season that has arrived
     val wanted = ordered.mapNotNull { season ->
-        episodes[season.id]?.let { all -> season.id to all.filter { it.id !in have && (includeWatched || it.userData?.played != true) } }
+        episodes[season.id]?.let { all -> season.id to all.filter { it.canDownload != false && it.id !in have && (includeWatched || it.userData?.played != true) } }
     }.toMap()
     val open = ordered.filter { !wanted[it.id].isNullOrEmpty() }.map { it.id }
     val on = open.filter { it in picked }
-    val total = on.flatMap { wanted.getValue(it) }
+    // a special can be listed again in the season it aired in
+    val total = on.flatMap { wanted.getValue(it) }.distinctBy { it.id }
 
     // the first season with something to get is picked for you, once those before it have arrived
     val first = ordered.filter { it.indexNumber != 0 }.firstOrNull { it.id !in failed && wanted[it.id]?.isEmpty() != true }?.id
@@ -179,7 +181,8 @@ fun SeasonsSheet(graph: Graph, series: Item, seasons: List<Item>, onClose: () ->
                     list.isEmpty() -> if (all.all { it.id in have }) "Already downloaded" else if (all.all { it.userData?.played == true }) "All watched" else "Watched or already downloaded"
                     else -> listOfNotNull(
                         if (list.size == all.size) count(all.size) else "${list.size} of ${count(all.size)}",
-                        list.sumOf { it.mediaSources.firstOrNull()?.size ?: 0 }.takeIf { it > 0 }?.let(::fileSize),
+                        // a part of it would look like the whole
+                        list.map { it.mediaSources.firstOrNull()?.size ?: 0 }.takeIf { each -> each.all { it > 0 } }?.sum()?.let(::fileSize),
                     ).joinToString(" · ")
                 }
                 val enabled = broken || list.isNotEmpty()
@@ -215,7 +218,11 @@ private fun ColumnScope.Versions(graph: Graph, title: String, items: List<Item>,
         sizes = try {
             val options = graph.downloads.options(items)
             if (options.isEmpty()) Sizes.Failed("Could not work out the sizes.")
-            else Sizes.Ready(options, withContext(Dispatchers.IO) { graph.downloads.freeBytes() })
+            else {
+                // what is still coming in will need its room too
+                val coming = graph.downloads.list.value.filter { it.status != DownloadStatus.Done }.sumOf { (it.size - it.received).coerceAtLeast(0) }
+                Sizes.Ready(options, (withContext(Dispatchers.IO) { graph.downloads.freeBytes() } - coming).coerceAtLeast(0))
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

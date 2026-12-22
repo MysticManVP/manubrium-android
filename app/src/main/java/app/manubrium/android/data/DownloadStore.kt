@@ -200,7 +200,7 @@ class DownloadStore(private val graph: Graph) : Downloads {
             mayConvert(account)
             audio = keptAudio(original, graph.tracks.pick(item, original, graph.settings.now).audio)
             // asked now so that a title the server won't convert says so right away
-            val answer = askToConvert(account, itemId, quality, original.id, audio).first
+            val answer = askToConvert(account, itemId, quality.within(original), original.id, audio).first
             size = convertedBytes(item, quality)
             source = convertedSource(answer.copy(defaultSubtitleStreamIndex = original.defaultSubtitleStreamIndex), quality, audio, size)
         }
@@ -252,7 +252,7 @@ class DownloadStore(private val graph: Graph) : Downloads {
         val quality = d.quality ?: throw Stop("This download isn't a converted copy.")
         if (graph.api.get<Item>("/Items/${d.itemId}", mapOf("userId" to account.userId), account).canDownload == false) throw Stop(NO_DOWNLOAD)
         mayConvert(account)
-        val (source, session) = askToConvert(account, d.itemId, quality, d.source.id, d.audioIndex)
+        val (source, session) = askToConvert(account, d.itemId, quality.within(d.source), d.source.id, d.audioIndex)
         return Conversion(source.transcodingUrl!!, session)
     }
 
