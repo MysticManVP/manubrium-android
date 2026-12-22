@@ -20,6 +20,9 @@ internal interface DownloadFolder {
     fun size(name: String): Long?
     fun open(name: String, append: Boolean): OutputStream
 
+    /** Cuts the end off a file that is longer than [size]. */
+    fun truncate(name: String, size: Long)
+
     /** Returns the new address. */
     fun rename(from: String, to: String): String
     fun uri(name: String): String
@@ -50,6 +53,8 @@ internal class PlainFolder(private val root: File, private val path: List<String
         if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw Stop("The download folder can't be written to.")
         return FileOutputStream(File(dir, name), append)
     }
+
+    override fun truncate(name: String, size: Long) = FileOutputStream(File(dir, name), true).use<FileOutputStream, Unit> { it.channel.truncate(size) }
 
     override fun rename(from: String, to: String): String {
         if (!File(dir, from).renameTo(File(dir, to))) throw Stop("Could not finish the file.")
@@ -116,6 +121,11 @@ internal class PickedFolder(context: Context, private val tree: Uri, private val
         val file = find(name) ?: create(folder(true)!!, "application/octet-stream", name).also { files[name] = it }
         val descriptor = resolver.openFileDescriptor(file, if (append) "rw" else "rwt") ?: throw Stop(LOST)
         ParcelFileDescriptor.AutoCloseOutputStream(descriptor).apply { if (append) channel.position(channel.size()) }
+    }
+
+    override fun truncate(name: String, size: Long) = reach {
+        val descriptor = resolver.openFileDescriptor(find(name) ?: throw Stop(LOST), "rw") ?: throw Stop(LOST)
+        ParcelFileDescriptor.AutoCloseOutputStream(descriptor).use<FileOutputStream, Unit> { it.channel.truncate(size) }
     }
 
     override fun rename(from: String, to: String): String = reach {
