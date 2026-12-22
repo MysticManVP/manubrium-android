@@ -170,6 +170,23 @@ class DownloadEngineTest {
         assertArrayEquals(content, File(dir, "Movie.mkv").readBytes())
     }
 
+    @Test fun `finds the finished file after being closed before it was noted`() = runBlocking {
+        dir.mkdirs()
+        File(dir, "Movie.mkv").writeBytes(content)
+        val engine = engine()
+        val size = content.size.toLong()
+        engine.add(movie.copy(size = size, received = size))
+        engine.drain()
+        assertEquals(DownloadStatus.Done, engine.get("d1")?.status)
+        assertTrue(seen.none { it.target.endsWith("/Download") })
+        // of another length, it isn't this download's
+        val other = engine(list = "other.json")
+        other.add(movie.copy(size = size + 1, received = size + 1))
+        other.drain()
+        assertTrue(seen.any { it.target.endsWith("/Download") })
+        assertArrayEquals(content, File(dir, "Movie.mkv").readBytes())
+    }
+
     @Test fun `a stopped worker leaves it queued`() = runBlocking {
         hook = { from -> video(from).throttleBody(100_000, 100, TimeUnit.MILLISECONDS).build() }
         val engine = engine()

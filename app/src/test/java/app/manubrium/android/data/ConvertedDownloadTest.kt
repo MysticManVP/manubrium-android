@@ -5,6 +5,7 @@ import app.manubrium.android.core.DownloadStatus
 import app.manubrium.android.core.Item
 import app.manubrium.android.core.MediaSource
 import app.manubrium.android.core.ServerException
+import app.manubrium.android.core.SignedOutException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,6 +49,7 @@ class ConvertedDownloadTest {
 
     /** Answers a piece its own way; null means normally. */
     private var hook: (session: String, n: Int) -> MockResponse? = { _, _ -> null }
+    private var subtitle: (name: String) -> MockResponse = { MockResponse(body = it) }
     private var master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nmain.m3u8?ApiKey=topsecret&s=SESSION\n"
     private var media: () -> String = {
         "#EXTM3U\n" + (0 until count).joinToString("") { "#EXTINF:3.0,\nhls1/main/$it.ts?api_key=topsecret&s=SESSION\n" } + "#EXT-X-ENDLIST\n"
@@ -65,6 +67,7 @@ class ConvertedDownloadTest {
                 val session = request.url.queryParameter("s").orEmpty()
                 val name = request.url.pathSegments.last()
                 return when {
+                    "Subtitles" in request.target -> subtitle(name)
                     name == "master.m3u8" -> MockResponse(body = master.replace("SESSION", session))
                     name == "main.m3u8" -> MockResponse(body = media().replace("SESSION", session))
                     else -> name.removeSuffix(".ts").toInt().let { hook(session, it) ?: piece(it).build() }
@@ -97,6 +100,7 @@ class ConvertedDownloadTest {
         retryMs = List(3) { 20L },
         spare = spare,
         pieceTimeoutMs = 2000,
+        extraTimeoutMs = 2000,
     ).also { it.load() }
 
     private val movie = SavedDownload(
@@ -187,6 +191,98 @@ class ConvertedDownloadTest {
         work.cancelAndJoin()
         assertEquals(DownloadStatus.Queued, engine.get("d1")?.status)
         assertEquals(1, stopped.size)
+        assertTrue(engine.needsWork())
+        hook = { _, _ -> null }
+        engine.drain()
+        assertDone(engine)
+    }
+
+    /** What the server never made is left out, and the download is done. */
+    private fun assertDoneWithout(engine: DownloadEngine, left: Int) {
+        val done = engine.get("d1")!!
+        assertEquals(done.error, DownloadStatus.Done, done.status)
+        assertArrayEquals((0 until count - left).map(::bytes).reduce(ByteArray::plus), file.readBytes())
+        assertEquals(listOf(count, count), listOf(done.pieces, done.piecesTotal))
+        assertEquals(listOf(file.length(), file.length()), listOf(done.size, done.received))
+    }
+
+    @Test fun `does without a last piece that was never made`() = runBlocking {
+        hook = { _, n -> if (n == count - 1) MockResponse(code = 404) else null }
+        val engine = engine()
+        engine.add(movie)
+        engine.drain()
+        assertDoneWithout(engine, 1)
+        assertEquals(2, started.size) // a fresh session was asked too
+    }
+
+    @Test fun `does without the last two pieces`() = runBlocking {
+        hook = { _, n -> if (n == count - 2) MockResponse(code = 500) else if (n == count - 1) MockResponse(body = "") else null }
+        val engine = engine()
+        engine.add(movie)
+        engine.drain()
+        assertDoneWithout(engine, 2)
+        assertEquals(2, started.size)
+    }
+
+    @Test fun `a last piece that only came late is kept`() = runBlocking {
+        hook = { session, n -> if (session == "s1" && n == count - 1) MockResponse(code = 500) else null }
+        val engine = engine()
+        engine.add(movie)
+        engine.drain()
+        assertDone(engine)
+    }
+
+    @Test fun `a hole near the end is a failure`() = runBlocking {
+        for (hole in listOf(2, 3)) {
+            hook = { _, n -> if (n == count - hole) MockResponse(code = 404) else null }
+            val engine = engine(list = "hole$hole.json")
+            engine.add(movie)
+            engine.drain()
+            assertEquals(DownloadStatus.Error, engine.get("d1")?.status)
+            assertEquals(count - hole, engine.get("d1")?.pieces)
+        }
+    }
+
+    @Test fun `nothing at all is a failure`() = runBlocking {
+        count = 2
+        hook = { _, _ -> MockResponse(code = 404) }
+        val engine = engine()
+        engine.add(movie)
+        engine.drain()
+        assertEquals(DownloadStatus.Error, engine.get("d1")?.status)
+    }
+
+    @Test fun `fetches slow subtitles after the video`() = runBlocking {
+        subtitle = { MockResponse.Builder().body(it).headersDelay(400, TimeUnit.MILLISECONDS).build() }
+        val engine = engine()
+        engine.add(movie.copy(extras = (1..2).map { Extra("sub-$it", "/Videos/m1/Subtitles/$it.srt", "sub-$it.srt") }))
+        engine.drain()
+        assertDone(engine)
+        assertEquals(setOf("sub-1", "sub-2", "video"), engine.get("d1")!!.parts.keys)
+        assertEquals("2.srt", File(file.parentFile, "sub-2.srt").readText())
+        assertEquals(listOf("1.srt", "1.srt", "2.srt"), seen.map { it.url.pathSegments.last() }.filter { it.endsWith(".srt") }) // the second isn't waited for twice
+    }
+
+    @Test fun `finds the finished file after being closed before it was noted`() = runBlocking {
+        count = 3
+        file.parentFile!!.mkdirs()
+        file.writeBytes(whole())
+        val size = file.length()
+        val engine = engine()
+        engine.add(movie.copy(pieces = 3, piecesTotal = 3, received = size, size = size))
+        engine.drain()
+        assertDone(engine)
+        assertEquals(0, seen.size)
+        assertTrue("video" in engine.get("d1")!!.parts)
+    }
+
+    @Test fun `asks whether the sign-in still counts after a 401`() = runBlocking {
+        hook = { _, n -> if (n == 4) { convertError = SignedOutException(); MockResponse(code = 401) } else null }
+        val engine = engine()
+        engine.add(movie)
+        engine.drain()
+        assertEquals(DownloadStatus.Waiting, engine.get("d1")?.status)
+        assertEquals(4, engine.get("d1")?.pieces)
     }
 
     @Test fun `takes a new session when the old one is gone, stalls or breaks off`() = runBlocking {
