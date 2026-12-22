@@ -1,0 +1,251 @@
+package app.manubrium.android.ui
+
+import android.content.pm.PackageManager
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import app.manubrium.android.core.DownloadStatus
+import app.manubrium.android.core.Graph
+import app.manubrium.android.ui.components.Icons
+import app.manubrium.android.ui.nav.*
+import app.manubrium.android.ui.player.PlayerScreen
+import app.manubrium.android.ui.screens.*
+import app.manubrium.android.ui.theme.*
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/** For the poster that flies from a card to its page. Null where there is nothing to fly between. */
+val LocalSharedScope = compositionLocalOf<SharedTransitionScope?> { null }
+val LocalScreenScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
+
+private class Tab(val name: String, val icon: ImageVector, val route: Any)
+
+private val TABS = listOf(
+    Tab("Home", Icons.Home, HomeRoute),
+    Tab("Library", Icons.Library, LibraryRoute()),
+    Tab("Search", Icons.Search, SearchRoute),
+    Tab("Downloads", Icons.Download, DownloadsRoute),
+)
+
+@Composable
+fun AppRoot(graph: Graph, inPictureInPicture: Boolean, playerShowing: MutableState<Boolean>) {
+    val context = LocalContext.current
+    val size = LocalWindowInfo.current.containerSize
+    val density = LocalDensity.current
+    val tv = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
+    val metrics = remember(size, density, tv) { with(density) { Metrics.of(DpSize(size.width.toDp(), size.height.toDp()), tv) } }
+    val settings by graph.settings.flow.collectAsStateWithLifecycle()
+    ManubriumTheme(metrics, settings.reduceMotion) {
+        Box(Modifier.fillMaxSize().background(Bg)) {
+            val account by graph.accounts.active.collectAsStateWithLifecycle()
+            var adding by rememberSaveable { mutableStateOf(false) }
+            LockGate(graph) {
+                when {
+                    account == null -> SignInScreen(graph, false) {}
+                    adding -> {
+                        BackHandler { adding = false }
+                        val before = remember { account?.key }
+                        LaunchedEffect(account?.key) { if (account?.key != before) adding = false }
+                        SignInScreen(graph, true) { adding = false }
+                    }
+                    // a different account starts afresh at Home
+                    else -> key(account?.key) { SignedIn(graph, inPictureInPicture, playerShowing) { adding = true } }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignedIn(graph: Graph, inPictureInPicture: Boolean, playerShowing: MutableState<Boolean>, onAddAccount: () -> Unit) {
+    val nav = rememberNavController()
+    val snackbar = remember { SnackbarHostState() }
+    var sheet by remember { mutableStateOf<AppSheet?>(null) }
+    var menu by remember { mutableStateOf<Navigator.Step.ItemMenu?>(null) }
+    val metrics = LocalMetrics.current
+
+    LaunchedEffect(nav) {
+        graph.navigator.steps.collect { step ->
+            when (step) {
+                is Navigator.Step.To -> {
+                    if (step.tab) playerShowing.value = false
+                    if (step.tab) nav.tab(step.route) else nav.navigate(step.route) { launchSingleTop = true }
+                }
+                Navigator.Step.Back -> if (playerShowing.value) playerShowing.value = false else nav.popBackStack()
+                Navigator.Step.Player -> playerShowing.value = true
+                is Navigator.Step.Open -> sheet = step.sheet
+                is Navigator.Step.ItemMenu -> menu = step
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        graph.notices.collect { n ->
+            snackbar.currentSnackbarData?.dismiss()
+            launch {
+                val showing = launch {
+                    if (snackbar.showSnackbar(n.text, n.action, duration = SnackbarDuration.Indefinite) == SnackbarResult.ActionPerformed) n.onAction?.invoke()
+                }
+                delay(n.durationMs)
+                showing.cancel()
+            }
+        }
+    }
+    // the player went away by itself (stopped from a remote, last episode over)
+    val playback by graph.playback.state.collectAsStateWithLifecycle()
+    LaunchedEffect(playback.active) { if (!playback.active) playerShowing.value = false }
+
+    Box(Modifier.fillMaxSize()) {
+        if (!inPictureInPicture) {
+            if (metrics.compact) {
+                Column {
+                    Box(Modifier.weight(1f)) { Screens(graph, nav) }
+                    StatusBars(graph)
+                    BottomBar(graph, nav)
+                }
+            } else {
+                Row {
+                    SideRail(graph, nav)
+                    Column(Modifier.weight(1f)) {
+                        Box(Modifier.weight(1f)) { Screens(graph, nav) }
+                        StatusBars(graph)
+                    }
+                }
+            }
+        }
+        if (playerShowing.value) PlayerScreen(graph, inPictureInPicture) { playerShowing.value = false }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (metrics.compact && !playerShowing.value) 72.dp else 16.dp))
+    }
+    when (sheet) {
+        AppSheet.Accounts -> AccountsSheet(graph, onAddAccount) { sheet = null }
+        AppSheet.Together -> TogetherSheet(graph) { sheet = null }
+        AppSheet.Devices -> DevicesSheet(graph) { sheet = null }
+        null -> {}
+    }
+    menu?.let { ItemMenuSheet(graph, it.item, it.inContinueWatching) { menu = null } }
+}
+
+private fun NavHostController.tab(route: Any) = navigate(route) {
+    popUpTo(graph.findStartDestination().id) { saveState = true }
+    launchSingleTop = true
+    restoreState = true
+}
+
+@Composable
+private fun Screens(graph: Graph, nav: NavHostController) {
+    val time = if (LocalReducedMotion.current) 0 else 200
+    SharedTransitionLayout {
+        CompositionLocalProvider(LocalSharedScope provides if (LocalReducedMotion.current) null else this) {
+            NavHost(nav, HomeRoute, Modifier.fillMaxSize(), enterTransition = { fadeIn(tween(time)) }, exitTransition = { fadeOut(tween(time)) }) {
+                composable<HomeRoute> { Place { HomeScreen(graph) } }
+                composable<LibraryRoute> { e -> Place { LibraryScreen(graph, e.toRoute<LibraryRoute>().id) } }
+                composable<SearchRoute> { Place { SearchScreen(graph) } }
+                composable<DownloadsRoute> { Place { DownloadsScreen(graph) } }
+                composable<SettingsRoute> { Place { SettingsScreen(graph) } }
+                composable<StatsRoute> { Place { StatsScreen(graph) } }
+                composable<RemoteRoute> { Place { RemoteScreen(graph) } }
+                composable<DetailsRoute> { e -> Place { e.toRoute<DetailsRoute>().let { DetailsScreen(graph, it.id, it.seasonId, it.rowKey) } } }
+                composable<PersonRoute> { e -> Place { PersonScreen(graph, e.toRoute<PersonRoute>().id) } }
+                composable<PlaylistsRoute> { Place { PlaylistsScreen(graph) } }
+                composable<PlaylistRoute> { e -> Place { PlaylistScreen(graph, e.toRoute<PlaylistRoute>().id) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AnimatedVisibilityScope.Place(content: @Composable () -> Unit) = CompositionLocalProvider(LocalScreenScope provides this, content = content)
+
+@Composable
+private fun NavHostController.isAt(tab: Tab): Boolean {
+    val entry by currentBackStackEntryAsState()
+    return entry?.destination?.hierarchy?.any { it.hasRoute(tab.route::class) } == true
+}
+
+@Composable
+private fun TabIcon(graph: Graph, tab: Tab) {
+    val coming = if (tab.route == DownloadsRoute) {
+        graph.downloads.list.collectAsStateWithLifecycle().value.count { it.status == DownloadStatus.Downloading || it.status == DownloadStatus.Queued }
+    } else 0
+    BadgedBox(badge = { if (coming > 0) Badge(containerColor = Accent, contentColor = Ink) { Text("$coming") } }) { Icon(tab.icon, null, Modifier.size(24.dp)) }
+}
+
+@Composable
+private fun BottomBar(graph: Graph, nav: NavHostController) {
+    NavigationBar(containerColor = Bg2, tonalElevation = 0.dp) {
+        for (tab in TABS) NavigationBarItem(
+            selected = nav.isAt(tab),
+            onClick = { nav.tab(tab.route) },
+            icon = { TabIcon(graph, tab) },
+            label = { Text(tab.name, style = Type.Chip) },
+            colors = NavigationBarItemDefaults.colors(selectedIconColor = TextMain, selectedTextColor = TextMain, indicatorColor = Selected, unselectedIconColor = Muted, unselectedTextColor = Muted),
+        )
+    }
+}
+
+@Composable
+private fun SideRail(graph: Graph, nav: NavHostController) {
+    val colors = NavigationRailItemDefaults.colors(selectedIconColor = TextMain, selectedTextColor = TextMain, indicatorColor = Selected, unselectedIconColor = Muted, unselectedTextColor = Muted)
+    NavigationRail(containerColor = Bg2, header = { app.manubrium.android.ui.components.BrandMark(Modifier.padding(top = 8.dp).size(32.dp)) }) {
+        Spacer(Modifier.weight(1f))
+        for (tab in TABS) NavigationRailItem(nav.isAt(tab), { nav.tab(tab.route) }, { TabIcon(graph, tab) }, label = { Text(tab.name, style = Type.Chip) }, colors = colors)
+        Spacer(Modifier.weight(1f))
+        NavigationRailItem(false, { graph.navigator.open(AppSheet.Together) }, { Icon(Icons.Users, "Watch together") }, colors = colors)
+        NavigationRailItem(false, { graph.navigator.open(AppSheet.Accounts) }, { app.manubrium.android.ui.components.Avatar(graph, graph.accounts.active.collectAsStateWithLifecycle().value, 32.dp) }, colors = colors)
+    }
+}

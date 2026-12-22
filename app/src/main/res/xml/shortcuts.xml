@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="search" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_search">
+        <intent android:action="app.manubrium.SEARCH" android:targetClass="app.manubrium.android.MainActivity" android:targetPackage="app.manubrium.android" />
+    </shortcut>
+    <shortcut android:shortcutId="downloads" android:enabled="true" android:icon="@mipmap/ic_launcher" android:shortcutShortLabel="@string/shortcut_downloads">
+        <intent android:action="app.manubrium.DOWNLOADS" android:targetClass="app.manubrium.android.MainActivity" android:targetPackage="app.manubrium.android" />
+    </shortcut>
+</shortcuts>

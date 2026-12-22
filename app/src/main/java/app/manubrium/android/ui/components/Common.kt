@@ -1,0 +1,34 @@
+package app.manubrium.android.ui.components
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
+import app.manubrium.android.R
+import app.manubrium.android.core.Account
+import app.manubrium.android.core.Graph
+import app.manubrium.android.ui.theme.AccentGrad
+import app.manubrium.android.ui.theme.Ink
+import app.manubrium.android.ui.theme.Type
+import coil3.compose.AsyncImage
+
+/** The jellyfish. */
+@Composable
+fun BrandMark(modifier: Modifier = Modifier) = Image(painterResource(R.drawable.ic_mark), null, modifier)
+
+@Composable
+fun Avatar(graph: Graph, account: Account?, size: Dp, modifier: Modifier = Modifier) {
+    Box(modifier.size(size).clip(CircleShape).background(AccentGrad), Alignment.Center) {
+        Text(account?.userName?.take(1)?.uppercase().orEmpty(), color = Ink, style = Type.Button)
+        account?.let(graph.api::userImage)?.let { AsyncImage(it, account.userName, Modifier.fillMaxSize()) }
+    }
+}
