@@ -68,8 +68,8 @@ class DownloadEngineTest {
         .body(Buffer().write(content, from, content.size - from))
 
     private fun root() = File(temp.root, "Videos")
-    private fun engine(spare: Long = 0) = DownloadEngine(
-        store = File(temp.root, "list.json"),
+    private fun engine(spare: Long = 0, list: String = "list.json") = DownloadEngine(
+        store = File(temp.root, list),
         http = OkHttpClient.Builder().readTimeout(2, TimeUnit.SECONDS).build(),
         scope = scope,
         folder = { PlainFolder(root(), it.path) },
@@ -86,6 +86,12 @@ class DownloadEngineTest {
     private val dir get() = File(root(), "Show/Movie [d1]")
 
     private suspend fun until(check: () -> Boolean) = withTimeout(10_000) { while (!check()) delay(10) }
+
+    /** The list is saved behind the scenes. Looking too early can get in the way: Windows won't replace an open file. */
+    private suspend fun untilSaved(vararg text: String) {
+        delay(300)
+        until { File(temp.root, "list.json").readText().let { list -> text.all { it in list } } }
+    }
 
     @Test fun `downloads, and deletes only its own files`() = runBlocking {
         val engine = engine()
@@ -140,7 +146,7 @@ class DownloadEngineTest {
         assertEquals(DownloadStatus.Paused, first.get("d1")?.status)
         val kept = part.length()
         assertTrue(kept in 1 until content.size)
-        until { File(temp.root, "list.json").readText().contains("\"Paused\"") }
+        untilSaved("\"Paused\"")
 
         hold = false
         val again = engine() // as after restarting the app
@@ -187,9 +193,9 @@ class DownloadEngineTest {
         engine.resume("d1")
         engine.drain()
         assertEquals("The connection to the server was lost.", engine.get("d1")?.error)
-        val full = engine(spare = Long.MAX_VALUE / 2)
+        val full = engine(spare = Long.MAX_VALUE / 2, list = "other.json")
         hook = { null }
-        full.resume("d1")
+        full.add(movie)
         full.drain()
         assertEquals("Not enough free disk space.", full.get("d1")?.error)
     }
