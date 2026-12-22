@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +64,7 @@ import app.manubrium.android.core.DownloadQuality
 import app.manubrium.android.core.DownloadStatus
 import app.manubrium.android.core.Graph
 import app.manubrium.android.core.Item
+import app.manubrium.android.core.ServerException
 import app.manubrium.android.core.ItemsPage
 import app.manubrium.android.core.JellyfinApi
 import app.manubrium.android.core.fileSize
@@ -85,7 +87,8 @@ private const val SPARE = 1L shl 30
 /** Original or a smaller version, each with its bitrate and size. [onBack]: to the seasons, when it came from there. */
 @Composable
 fun DownloadSheet(graph: Graph, title: String, items: List<Item>, onBack: (() -> Unit)? = null, onClose: () -> Unit) =
-    BottomSheet(onClose, scroll = false) { Versions(graph, title, items, onBack, onClose) }
+    val choice = rememberSaveable { mutableStateOf<String?>(null) }
+    BottomSheet(onClose, scroll = false) { Versions(graph, title, items, choice, onBack, onClose) }
 
 /** Which seasons, and whether to leave out watched episodes; then the versions for all of it. */
 @Composable
@@ -100,6 +103,8 @@ fun SeasonsSheet(graph: Graph, series: Item, seasons: List<Item>, onClose: () ->
     var chosen by remember { mutableStateOf<List<Item>?>(null) }
     val downloads by graph.downloads.list.collectAsStateWithLifecycle()
     val scroll = rememberScrollState()
+    // kept here, so going back for another season doesn't forget the size that was picked
+    val choice = rememberSaveable { mutableStateOf<String?>(null) }
 
     LaunchedEffect(series.id, ordered, attempt) {
         failed.clear()
@@ -148,7 +153,7 @@ fun SeasonsSheet(graph: Graph, series: Item, seasons: List<Item>, onClose: () ->
     BottomSheet(onClose, scroll = false) {
         val items = chosen
         if (items != null) {
-            Versions(graph, titleOf(series), items, { chosen = null }, onClose)
+            Versions(graph, titleOf(series), items, choice, { chosen = null }, onClose)
             return@BottomSheet
         }
         Body(scroll) {
@@ -164,11 +169,11 @@ fun SeasonsSheet(graph: Graph, series: Item, seasons: List<Item>, onClose: () ->
             if (ordered.size > 1) {
                 val state = when {
                     on.isEmpty() -> ToggleableState.Off
-                    on.size == open.size -> ToggleableState.On
+                    on.size == open.size && failed.isEmpty() -> ToggleableState.On
                     else -> ToggleableState.Indeterminate
                 }
                 val ready = open.isNotEmpty() && ordered.all { it.id in episodes || it.id in failed }
-                CheckRow("All seasons", null, state, ready, if (ready) Modifier.firstFocus() else Modifier) { toggle(open, state != ToggleableState.On) }
+                CheckRow("All seasons", null, state, ready, if (ready) Modifier.firstFocus() else Modifier) { toggle(open, !on.containsAll(open)) }
             }
             for (season in ordered) key(season.id) {
                 val all = episodes[season.id]
@@ -178,7 +183,7 @@ fun SeasonsSheet(graph: Graph, series: Item, seasons: List<Item>, onClose: () ->
                     broken -> "Could not load. Tap to try again."
                     all == null -> "Loading…"
                     all.isEmpty() -> "No files yet"
-                    list.isEmpty() -> if (all.all { it.id in have }) "Already downloaded" else if (all.all { it.userData?.played == true }) "All watched" else "Watched or already downloaded"
+                    list.isEmpty() -> if (all.all { it.id in have }) "In your downloads" else if (all.all { it.userData?.played == true }) "All watched" else "Watched or in your downloads"
                     else -> listOfNotNull(
                         if (list.size == all.size) count(all.size) else "${list.size} of ${count(all.size)}",
                         // a part of it would look like the whole
@@ -203,16 +208,17 @@ private fun mbps(bitrate: Long) = String.format(Locale.getDefault(), "%.1f", bit
 private sealed interface Sizes {
     data object Loading : Sizes
     data class Failed(val why: String) : Sizes
-    data class Ready(val options: List<DownloadOption>, val free: Long) : Sizes
+    /** [free] null: this folder doesn't tell. [after]: what is still coming in has been taken off. */
+    data class Ready(val options: List<DownloadOption>, val free: Long?, val after: Boolean) : Sizes
 }
 
 private val DownloadOption.id get() = quality?.name.orEmpty()
 
 @Composable
-private fun ColumnScope.Versions(graph: Graph, title: String, items: List<Item>, onBack: (() -> Unit)?, onClose: () -> Unit) {
+private fun ColumnScope.Versions(graph: Graph, title: String, items: List<Item>, choice: MutableState<String?>, onBack: (() -> Unit)?, onClose: () -> Unit) {
     var attempt by remember { mutableIntStateOf(0) }
     var sizes by remember(items) { mutableStateOf<Sizes>(Sizes.Loading) }
-    var tapped by rememberSaveable { mutableStateOf<String?>(null) }
+    var tapped by choice
     LaunchedEffect(items, attempt) {
         sizes = Sizes.Loading
         sizes = try {
@@ -221,17 +227,17 @@ private fun ColumnScope.Versions(graph: Graph, title: String, items: List<Item>,
             else {
                 // what is still coming in will need its room too
                 val coming = graph.downloads.list.value.filter { it.status != DownloadStatus.Done }.sumOf { (it.size - it.received).coerceAtLeast(0) }
-                Sizes.Ready(options, (withContext(Dispatchers.IO) { graph.downloads.freeBytes() } - coming).coerceAtLeast(0))
+                Sizes.Ready(options, withContext(Dispatchers.IO) { graph.downloads.freeBytes() }.takeIf { it > 0 }?.let { (it - coming).coerceAtLeast(0) }, coming > 0)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Sizes.Failed(e.message?.takeIf { it.isNotBlank() } ?: "Could not work out the sizes.")
+            Sizes.Failed((e as? ServerException)?.message ?: "Could not reach your server.")
         }
     }
 
     val ready = sizes as? Sizes.Ready
-    fun problem(o: DownloadOption) = o.problem ?: if (o.size > 0 && o.size > ready!!.free - SPARE) "Doesn't fit on this device" else null
+    fun problem(o: DownloadOption) = o.problem ?: if (o.size > 0 && ready?.free != null && o.size > ready.free - SPARE) "Doesn't fit on this device" else null
     val usable = ready?.options.orEmpty().filter { problem(it) == null }
     val pick = usable.find { it.id == tapped } ?: usable.find { it.quality == null } ?: usable.maxByOrNull { it.size }
 
@@ -267,7 +273,7 @@ private fun ColumnScope.Versions(graph: Graph, title: String, items: List<Item>,
                     }
                 }
                 val small = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
-                Text("${fileSize(s.free)} free on this device", small.padding(top = 4.dp), Muted, style = Type.Meta.tabular())
+                if (s.free != null) Text("${fileSize(s.free)} free on this device" + if (s.after) ", counting what is still coming in" else "", small.padding(top = 4.dp), Muted, style = Type.Meta.tabular())
                 if (s.options.any { it.quality != null }) Text("Smaller versions keep one sound track. Making them takes your server a while.", small, Dim, style = Type.CardSub)
             }
         }

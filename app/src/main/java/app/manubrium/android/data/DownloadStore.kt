@@ -155,9 +155,9 @@ class DownloadStore(private val graph: Graph) : Downloads {
         val there = withSources(items.filter { it.locationType != "Virtual" })
         val options = downloadOptions(there)
         if (options.isEmpty()) return options
-        val mayConvert = options.size == 1 || quietly { graph.api.me() }?.policy?.enableVideoPlaybackTranscoding != false
+        val mayConvert = options.size == 1 || quietly { graph.api.me() }?.policy?.mayConvert != false
         // asking the server about every file of a season takes too long: add() checks each one
-        val unplayable = there.size == 1 && quietly { playsAsItIs(there[0].id) }?.let { it.method != PlayMethod.DirectPlay } == true
+        val unplayable = there.size == 1 && quietly { playsAsItIs(there[0]) }?.let { it.method != PlayMethod.DirectPlay } == true
         return options.map {
             when {
                 it.quality == null && unplayable -> it.copy(problem = NO_DIRECT_PLAY)
@@ -176,7 +176,8 @@ class DownloadStore(private val graph: Graph) : Downloads {
     }
 
     // subtitles off: one that has to be drawn in would make the server want to convert the video
-    private suspend fun playsAsItIs(itemId: String) = graph.negotiator.resolve(itemId, subIndex = -1, maxBitrate = MAX_BITRATE.toLong())
+    // (which the server only heeds when told which file it is about)
+    private suspend fun playsAsItIs(item: Item) = graph.negotiator.resolve(item.id, subIndex = -1, mediaSourceId = item.mediaSources.firstOrNull()?.id, maxBitrate = MAX_BITRATE.toLong())
 
     override suspend fun add(itemId: String, quality: DownloadQuality?) = coroutineScope {
         loading.join()
@@ -190,7 +191,7 @@ class DownloadStore(private val graph: Graph) : Downloads {
         val source: MediaSource
         val size: Long
         if (quality == null) {
-            val play = playsAsItIs(itemId)
+            val play = playsAsItIs(item)
             if (play.method != PlayMethod.DirectPlay) throw IOException(NO_DIRECT_PLAY)
             source = play.source.copy(defaultSubtitleStreamIndex = item.mediaSources.find { it.id == play.source.id }?.defaultSubtitleStreamIndex)
             audio = null
@@ -205,6 +206,8 @@ class DownloadStore(private val graph: Graph) : Downloads {
             source = convertedSource(answer.copy(defaultSubtitleStreamIndex = original.defaultSubtitleStreamIndex), quality, audio, size)
         }
         val name = safeName(downloadTitle(item))
+        // someone else was picked meanwhile: these answers may be about them
+        if (graph.accounts.active.value?.key != account.key) throw IOException("You switched accounts, so this wasn't added.")
         val container = source.container.orEmpty().substringBefore(',').lowercase()
         engine.add(
             SavedDownload(
@@ -231,7 +234,7 @@ class DownloadStore(private val graph: Graph) : Downloads {
     // ---------- converted copies ----------
 
     private suspend fun mayConvert(account: Account) {
-        if (graph.api.get<User>("/Users/Me", account = account).policy?.enableVideoPlaybackTranscoding == false) throw Stop(NO_CONVERT)
+        if (graph.api.get<User>("/Users/Me", account = account).policy?.mayConvert == false) throw Stop(NO_CONVERT)
     }
 
     /** The server's description of the file, with the address of its converted playlist, and the play session. */
@@ -380,6 +383,6 @@ class DownloadStore(private val graph: Graph) : Downloads {
         // "primary:Movies" or "1234-ABCD:Movies"
         val volume = runCatching { DocumentsContract.getTreeDocumentId(tree.toUri()).substringBefore(':') }.getOrNull()
         @Suppress("DEPRECATION") // only to ask how much room there is
-        return (if (volume == "primary") Environment.getExternalStorageDirectory() else File("/storage/$volume")).usableSpace
+        return (if (volume in listOf("primary", "home", "raw")) Environment.getExternalStorageDirectory() else File("/storage/$volume")).usableSpace
     }
 }

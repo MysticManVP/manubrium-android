@@ -232,12 +232,16 @@ data class UserPolicy(
     val enableContentDownloading: Boolean = true,
     val enableMediaPlayback: Boolean = true,
     val enableVideoPlaybackTranscoding: Boolean = true,
+    val enableAudioPlaybackTranscoding: Boolean = true,
     val enableSubtitleManagement: Boolean = false,
     val enableRemoteControlOfOtherUsers: Boolean = false,
     val enableSharedDeviceControl: Boolean = false,
     /** CreateAndJoinGroups, JoinGroups, None */
     val syncPlayAccess: String? = null,
-)
+) {
+    /** Without the sound the server would quietly pass the original track through. */
+    val mayConvert get() = enableVideoPlaybackTranscoding && enableAudioPlaybackTranscoding
+}
 
 @Serializable
 data class AuthResult(val user: User = User(), val accessToken: String = "", val serverId: String? = null)
