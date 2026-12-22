@@ -23,6 +23,9 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.ts.TsExtractor
 import app.manubrium.android.core.Graph
 import app.manubrium.android.core.Settings
 import io.github.peerless2012.ass.media.AssHandler
@@ -55,9 +58,10 @@ fun buildPlayer(graph: Graph, setup: PlayerSetup, clock: SubtitleClock): BuiltPl
     val app = graph.app
     // The overlay is drawn at the size of the video. 1080p is plenty for text, and keeps slow phones smooth.
     val ass = if (setup.styledSubs) AssHandler(AssRenderType.OVERLAY_CANVAS) else null
-    val extractors = DefaultExtractorsFactory()
+    // more than one large key frame, or looking for a place in a .ts file finds no clock to go by
+    val extractors = DefaultExtractorsFactory().setTsExtractorTimestampSearchBytes(6000 * TsExtractor.TS_PACKET_SIZE)
     val parsers = ass?.let(::AssSubtitleParserFactory)
-    val sources = DefaultMediaSourceFactory(dataSource(graph), if (ass != null && parsers != null) extractors.withAssMkvSupport(parsers, ass) else extractors)
+    val sources = DefaultMediaSourceFactory(dataSource(graph), earlyTs(if (ass != null && parsers != null) extractors.withAssMkvSupport(parsers, ass) else extractors))
     if (parsers != null) sources.setSubtitleParserFactory(parsers)
 
     val bufferBytes = bufferBytes(setup.bufferMB)
@@ -82,6 +86,20 @@ fun buildPlayer(graph: Graph, setup: PlayerSetup, clock: SubtitleClock): BuiltPl
     ass?.init(exo)
     return BuiltPlayer(exo, ass, setup, bufferBytes)
 }
+
+/**
+ * A place in a .ts file is found by its clock, not by its key frames, and the picture would stand still
+ * until the next one. So reading starts one piece (3 s) earlier; the player skips what is too early.
+ */
+@OptIn(UnstableApi::class)
+internal class EarlyTs(private val ts: TsExtractor) : Extractor by ts {
+    // 0 means "from the very start", which needs no looking
+    override fun seek(position: Long, timeUs: Long) = ts.seek(position, if (timeUs == 0L) 0L else maxOf(1L, timeUs - 3_200_000))
+    override fun getUnderlyingImplementation(): Extractor = ts
+}
+
+@OptIn(UnstableApi::class)
+private fun earlyTs(factory: ExtractorsFactory) = ExtractorsFactory { factory.createExtractors().map { if (it is TsExtractor) EarlyTs(it) else it }.toTypedArray() }
 
 /** Never more than half of what Android lets the app use. 0 = the player's own choice. */
 private fun bufferBytes(mb: Int): Int =

@@ -89,6 +89,9 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
         }
     }
 
+    // or the menus wait for an answer nobody gives
+    @Before fun allowNotifications() = shadowOf(ApplicationProvider.getApplicationContext<Application>()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+
     @After fun close() = server.web.close()
 
     @Test fun home() {
@@ -141,6 +144,23 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
         shoot("series-more")
     }
 
+    /** From the show's page to its seasons, on to the sizes for all of them, and into the list. */
+    @Test fun seasonsDownload() {
+        if (size == "tv") return
+        open(route = DetailsRoute("s0"))
+        waitFor("S1:E3")
+        settle { has("Download") }
+        rule.onNodeWithContentDescription("Download").performScrollTo().performClick()
+        waitFor("Include watched episodes")
+        waitFor("Continue ·")
+        shoot("series-download")
+        rule.onNodeWithText("Continue ·", substring = true).performClick()
+        waitFor("about")
+        shoot("series-download-sizes")
+        rule.onNodeWithText("Download ·", substring = true).performClick()
+        rule.waitUntil(5000) { server.asked.count { it == "ADD" } > 1 }
+    }
+
     /** The button asks what to download instead of starting; a copy leads to Downloads. */
     @Test fun movieDownload() {
         if (size == "tv") return
@@ -148,11 +168,16 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
         rule.waitUntil(15_000) { rule.onAllNodesWithContentDescription("Download").fetchSemanticsNodes().isNotEmpty() }
         rule.onNodeWithContentDescription("Download").performScrollTo().performClick()
         rule.waitForIdle()
+        waitFor("16.0 GB")
         assertTrue(server.asked.none { it == "ADD" })
+        shoot("movie-download")
+        rule.onNodeWithText("720p").performClick()
+        rule.onNodeWithText("Download · about", substring = true).performClick()
+        rule.waitUntil(5000) { server.asked.count { it == "ADD" } == 1 }
         graph.navigator.to(DetailsRoute("m2"))
         waitFor("Direct Play")
         rule.onNodeWithContentDescription("43%").performScrollTo().performClick()
-        waitFor("Ready to watch")
+        waitFor("on this device") // the heading of Downloads: with large text the rest is further down
     }
 
     @Test fun showComingIn() {
@@ -211,7 +236,7 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
         waitFor("Hours per day")
         shoot("stats")
         graph.navigator.tab(DownloadsRoute)
-        waitFor("Ready to watch")
+        waitFor("on this device") // the heading of Downloads: with large text the rest is further down
         shoot("downloads")
         rule.onNodeWithContentDescription("Delete the download of Winterlight").performClick()
         waitFor("Delete?")

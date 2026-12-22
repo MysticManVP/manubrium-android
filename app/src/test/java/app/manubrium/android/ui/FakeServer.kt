@@ -101,6 +101,12 @@ class FakeServer : Dispatcher() {
     }
 }
 
+private val OPTIONS = listOf(
+    DownloadOption(null, 17_000_000, 17_200_000_000, exact = true),
+    DownloadOption(DownloadQuality("1080p", 1080, 6_000_000), 6_000_000, 6_100_000_000, exact = false),
+    DownloadOption(DownloadQuality("720p", 720, 3_500_000), 3_500_000, 3_500_000_000, exact = false),
+)
+
 /** An app wired to [server], with stand-ins for everything that needs a real device. */
 fun testGraph(app: Application, server: FakeServer, signedIn: Boolean = true): Graph {
     val graph = Graph(app)
@@ -118,7 +124,7 @@ fun testGraph(app: Application, server: FakeServer, signedIn: Boolean = true): G
         val episode = Item(id = id, name = "Night Crossing", type = "Episode", seriesId = "s0", seriesName = "A Longer Way Home", parentIndexNumber = 1, indexNumber = 2)
         copy(id, status, episode, 700_000_000, when (status) { DownloadStatus.Done -> 640_000_000; DownloadStatus.Queued -> 0; else -> 280_000_000 }, DownloadQuality("720p", 720, 4_000_000))
     }
-    graph.swap("downloads", fake<Downloads>("add" to { server.asked += "ADD" }, "pause" to { server.asked += "PAUSE" }, "getList" to { MutableStateFlow(downloads) }, "resumeTicks" to { 0L }, "freeBytes" to { 40_000_000_000L }))
+    graph.swap("downloads", fake<Downloads>("add" to { server.asked += "ADD" }, "options" to { OPTIONS }, "pause" to { server.asked += "PAUSE" }, "getList" to { MutableStateFlow(downloads) }, "resumeTicks" to { 0L }, "freeBytes" to { 40_000_000_000L }))
     graph.swap("negotiator", fake<Negotiator>("resolve" to { PlaySource(MediaSource(id = "m2", container = "mkv"), "", PlayMethod.DirectPlay) }))
     graph.swap("changes", fake<ServerChanges>("getChanged" to { MutableSharedFlow<Unit>() }))
     graph.swap("watchlist", fake<Watchlist>("getIds" to { MutableStateFlow(if (signedIn) listOf("m4", "s1", "m7") else emptyList()) }))

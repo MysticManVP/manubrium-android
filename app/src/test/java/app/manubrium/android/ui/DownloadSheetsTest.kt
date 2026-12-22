@@ -190,7 +190,7 @@ abstract class DownloadSheetsTest(private val size: String, private val font: Fl
     @Test fun failure() {
         broken = true
         movie()
-        waitFor("Your server did not answer.")
+        waitFor("Could not reach your server.")
         shoot("failed")
         broken = false
         node("Try again").performClick()

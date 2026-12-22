@@ -305,6 +305,9 @@ private fun Facts(graph: Graph, s: PageState) {
     if (badges.isNotEmpty() || s.method != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
         for (b in badges) Chip(b, ChipKind.Outline)
         s.method?.let { MethodChip(it) { why = true } }
+        // Play uses the copy on this device, which may be smaller than what the badges say
+        val copies by graph.downloads.list.collectAsStateWithLifecycle()
+        copies.find { it.itemId == item.id && it.status == DownloadStatus.Done }?.let { Chip(listOfNotNull("Downloaded", it.quality?.name).joinToString(" · "), ChipKind.Good, Icons.Download) }
     }
     Actions(graph, s) { why = true }
     ErrorLine(s.note)
