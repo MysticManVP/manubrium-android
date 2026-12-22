@@ -79,9 +79,17 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val hidden = applicationContext.graph.settings.now.appLock
             setContentTitle(if (now == null || hidden) "Downloading" else listOfNotNull(now.item.seriesName, now.item.name).joinToString(" · "))
             if (now != null) {
-                val percent = if (now.size > 0) (now.received * 100 / now.size).toInt().coerceIn(0, 100) else 0
-                setContentText(listOfNotNull("$percent% of ${fileSize(now.size)}".takeIf { now.size > 0 }, "$waiting more waiting".takeIf { waiting > 0 }).joinToString(" · "))
-                setProgress(100, percent, now.size <= 0)
+                val converted = now.quality != null
+                val known = if (converted) now.piecesTotal > 0 else now.size > 0
+                val percent = when {
+                    !known -> 0
+                    converted -> (now.pieces * 100L / now.piecesTotal).toInt().coerceIn(0, 100)
+                    else -> (now.received * 100 / now.size).toInt().coerceIn(0, 100)
+                }
+                val size = if (now.size > 0) (if (converted) "about " else "") + fileSize(now.size) else null
+                val progress = if (known) "$percent%" + (size?.let { " of $it" } ?: "") else size
+                setContentText(listOfNotNull("Converting and downloading".takeIf { converted }, progress, "$waiting more waiting".takeIf { waiting > 0 }).joinToString(" · "))
+                setProgress(100, percent, !known)
                 val pause = Intent(applicationContext, DownloadPause::class.java).putExtra("id", now.id)
                 addAction(0, "Pause", PendingIntent.getBroadcast(applicationContext, 0, pause, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             } else setProgress(0, 0, true)
