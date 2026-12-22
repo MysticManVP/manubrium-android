@@ -1,15 +1,19 @@
 package app.manubrium.android
 
+import android.Manifest
 import android.app.PictureInPictureParams
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
 import app.manubrium.android.core.PlayRequest
 import app.manubrium.android.ui.AppRoot
@@ -17,7 +21,9 @@ import app.manubrium.android.ui.nav.DetailsRoute
 import app.manubrium.android.ui.nav.DownloadsRoute
 import app.manubrium.android.ui.nav.SearchRoute
 import app.manubrium.android.ui.nav.play
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -32,9 +38,22 @@ class MainActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContent { AppRoot(graph, inPictureInPicture.value, playerShowing) }
         if (savedInstanceState == null) open(intent)
+        lifecycleScope.launch { askForNotifications() }
         lifecycleScope.launch {
             graph.playback.state.map { Triple(it.playing, it.videoWidth, it.videoHeight) }.distinctUntilChanged().collect { updatePictureInPicture() }
         }
+    }
+
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
+    /** Asked the first time there is something to show: playback controls or a download. */
+    private suspend fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        combine(graph.playback.state, graph.downloads.list, graph.settings.flow) { p, d, s -> p.playing || d.isNotEmpty() || s.newEpisodeAlerts }.first { it }
+        val asked = getSharedPreferences("asked", MODE_PRIVATE)
+        if (asked.getBoolean("notifications", false)) return
+        asked.edit { putBoolean("notifications", true) }
+        askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -51,7 +70,7 @@ class MainActivity : AppCompatActivity() {
             Intent.ACTION_VIEW -> {
                 val id = intent.data?.lastPathSegment?.takeIf { Regex("[\\w-]{1,64}").matches(it) } ?: return
                 if (graph.accounts.active.value == null) return
-                if (intent.data?.host == "play") graph.play(PlayRequest(id)) else graph.navigator.to(DetailsRoute(id))
+                if (intent.data?.host == "play") graph.play(PlayRequest(id, intent.data?.getQueryParameter("t")?.toLongOrNull()?.coerceAtLeast(0) ?: 0)) else graph.navigator.to(DetailsRoute(id))
             }
         }
     }
