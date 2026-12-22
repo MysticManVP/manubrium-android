@@ -1,0 +1,51 @@
+# Manubrium for Android
+
+A native Jellyfin client for phones, tablets and Android TV: the companion to
+[Manubrium for desktop](https://github.com/MysticManVP/manubrium). Kotlin, Jetpack Compose and Media3.
+Needs Android 8 or newer and Jellyfin server 10.9 or newer.
+
+## Build
+
+Needs JDK 17 or newer and the Android SDK (platform 37.2, build tools 37.0.0). Put the SDK's path in `local.properties`:
+
+```
+sdk.dir=/path/to/Android/sdk
+```
+
+```
+./gradlew :app:assembleDebug        # app-debug.apk
+./gradlew :app:testDebugUnitTest    # unit tests
+./gradlew :app:assembleRelease      # needs a signing key, see below
+```
+
+In a synced folder (OneDrive, Dropbox), send build output elsewhere with `manubrium.buildDir=C:/some/folder` in `local.properties`.
+
+For a release, make a key once with `keytool`, keep it safe, and describe it in `keystore.properties`
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Neither file is ever committed. Android only
+installs an update signed with the same key.
+
+## How it plays
+
+1. **Direct Play**: the original file, untouched
+2. **Direct Stream**: the same file when only the container differs
+3. **Transcode**: HLS, only when the server says this device can't decode the file
+
+If direct play fails in the decoder, it switches to a transcode at the same position on its own. Changing the
+audio track or subtitles keeps direct play. DTS and TrueHD are decoded in the app when there is no receiver to take them.
+ASS subtitles are drawn with their own fonts and positions (libass), PGS and VobSub as the original images.
+
+## Where things are
+
+| | |
+|---|---|
+| Contracts between features | `core/Features.kt`, connected in `core/Graph.kt` |
+| Jellyfin API and models | `core/JellyfinApi.kt`, `core/Models.kt` |
+| Accounts, socket, downloads, watch together, remote control | `data/` |
+| Playback engine and media session | `player/` |
+| Player screen, gestures, seek bar | `ui/player/` |
+| Screens | `ui/screens/`, shell in `ui/AppRoot.kt` |
+| Widget, shortcuts, TV rows, alerts | `platform/` |
+
+## License
+
+[GPL-3.0](LICENSE)
