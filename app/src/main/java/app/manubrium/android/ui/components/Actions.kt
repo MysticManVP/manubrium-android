@@ -128,7 +128,11 @@ fun Graph.removeFromResume(item: Item) {
 fun Graph.download(ids: List<String>, quality: DownloadQuality? = null) = scope.launch {
     var failed = 0
     var why = ""
-    for (id in ids) try {
+    val account = accounts.active.value?.key
+    // a season takes a moment: the server is asked about every episode
+    if (ids.size > 1) notice("Adding ${ids.size} episodes to your downloads…", durationMs = 6000)
+    for ((i, id) in ids.withIndex()) try {
+        if (accounts.active.value?.key != account) return@launch notice("You switched accounts, so ${ids.size - i} of ${ids.size} weren't added.", durationMs = 6000)
         downloads.add(id, quality)
     } catch (e: CancellationException) {
         throw e
@@ -140,18 +144,6 @@ fun Graph.download(ids: List<String>, quality: DownloadQuality? = null) = scope.
         failed == 0 -> notice(if (ids.size == 1) "Added to your downloads." else "Added ${ids.size} episodes to your downloads.")
         ids.size == 1 -> notice(why.ifEmpty { "That could not be downloaded." }, durationMs = 6000)
         else -> notice("$failed of ${ids.size} could not be downloaded. $why", durationMs = 6000)
-    }
-}
-
-/** Downloads titles, and asks to show how far along they are in a notification. */
-@Composable
-fun rememberDownloader(graph: Graph): (List<String>, DownloadQuality?) -> Unit {
-    val context = LocalContext.current
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    return { ids, quality ->
-        // doesn't wait for the answer: the sheet that asked may be gone by then
-        graph.download(ids, quality)
-        if (!notificationsAllowed(context)) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }
 

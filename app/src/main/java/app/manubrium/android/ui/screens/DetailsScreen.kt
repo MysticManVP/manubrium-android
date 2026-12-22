@@ -431,7 +431,7 @@ private fun Actions(graph: Graph, s: PageState, onInfo: () -> Unit) {
             val percent = if (coming) here.sumOf { if (it.status == DownloadStatus.Done) 100 else it.percent } / here.size else 100
             add(
                 Toggle(
-                    if (here.isEmpty()) "Download" else if (coming) "$percent%" else "Downloaded",
+                    if (coming) "$percent%" else "Download",
                     Icons.Download, here.isNotEmpty(), Good, { downloading = true }, part = if (coming) percent / 100f else null,
                 ),
             )

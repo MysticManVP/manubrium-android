@@ -86,9 +86,10 @@ private const val SPARE = 1L shl 30
 
 /** Original or a smaller version, each with its bitrate and size. [onBack]: to the seasons, when it came from there. */
 @Composable
-fun DownloadSheet(graph: Graph, title: String, items: List<Item>, onBack: (() -> Unit)? = null, onClose: () -> Unit) =
+fun DownloadSheet(graph: Graph, title: String, items: List<Item>, onBack: (() -> Unit)? = null, onClose: () -> Unit) {
     val choice = rememberSaveable { mutableStateOf<String?>(null) }
     BottomSheet(onClose, scroll = false) { Versions(graph, title, items, choice, onBack, onClose) }
+}
 
 /** Which seasons, and whether to leave out watched episodes; then the versions for all of it. */
 @Composable
