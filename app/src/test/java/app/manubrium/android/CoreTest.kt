@@ -5,13 +5,23 @@ import app.manubrium.android.data.QueueStore
 import app.manubrium.android.player.chaptersOf
 import app.manubrium.android.player.speedLabel
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import okhttp3.OkHttpClient
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36], application = android.app.Application::class)
 class CoreTest {
     @Test
     fun readsWhatTheServerSends() {
@@ -89,5 +99,42 @@ class CoreTest {
         assertEquals(2, get())
         now = 5000
         assertEquals(3, get())
+    }
+
+    @Test
+    fun warnsOnlyWhereAPasswordCouldBeRead() {
+        for (safe in listOf("https://films.example", "http://192.168.1.5:8096", "http://10.1.2.3", "http://172.20.0.4", "http://100.101.102.103:8096", "http://nas:8096", "http://nas.local", "http://box.tail1.ts.net", "http://[fd00::1]:8096"))
+            assertFalse(safe, JellyfinApi.isExposed(safe))
+        for (open in listOf("http://films.example", "http://8.8.8.8:8096", "http://172.32.0.1", "http://100.128.0.1", "http://local.example", "http://[2001:db8::1]")) assertTrue(open, JellyfinApi.isExposed(open))
+    }
+
+    @Test
+    fun aPasswordNeverFollowsARedirect() = runTest {
+        val elsewhere = MockWebServer().apply { start() }
+        val web = MockWebServer().apply {
+            enqueue(MockResponse.Builder().code(308).addHeader("Location", elsewhere.url("/Users/AuthenticateByName")).build())
+            start()
+        }
+        val api = JellyfinApi(OkHttpClient(), object : Accounts {
+            override val all = MutableStateFlow(emptyList<Account>())
+            override val active = MutableStateFlow<Account?>(null)
+            override fun signIn(account: Account) = Unit
+            override fun switchTo(key: String) = Unit
+            override fun updateActive(change: (Account) -> Account) = Unit
+            override fun forget(key: String) = Unit
+            override fun deviceIdForSignIn() = "device"
+        })
+        val error = runCatching { api.signIn(web.url("/").toString().trimEnd('/'), "robin", "secret") }.exceptionOrNull()
+        assertEquals(308, (error as ServerException).status)
+        assertEquals(0, elsewhere.requestCount)
+
+        // looking for a server does follow, and remembers where it ended up
+        web.enqueue(MockResponse.Builder().code(302).addHeader("Location", elsewhere.url("/jelly/System/Info/Public")).build())
+        elsewhere.enqueue(MockResponse.Builder().body("""{"Id":"x","ServerName":"Films","Version":"12.4.0"}""").build())
+        val (address, info) = api.findServer(web.url("/").toString().trimEnd('/'))
+        assertEquals(elsewhere.url("/jelly").toString(), address)
+        assertEquals("Films", info.serverName)
+        web.close()
+        elsewhere.close()
     }
 }

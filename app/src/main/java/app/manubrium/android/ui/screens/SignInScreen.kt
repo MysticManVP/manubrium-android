@@ -107,8 +107,7 @@ fun SignInScreen(graph: Graph, adding: Boolean, onCancel: () -> Unit) {
         error = ""
         scope.launch {
             try {
-                val url = JellyfinApi.normalizeServer(typed)
-                val info = graph.api.publicInfo(url)
+                val (url, info) = graph.api.findServer(JellyfinApi.normalizeServer(typed))
                 prefs.edit { putString("lastServer", url) }
                 server = coroutineScope {
                     val users = async { quietly { graph.api.publicUsers(url) }.orEmpty() }
@@ -251,6 +250,10 @@ private fun LoginStep(graph: Graph, server: Server, onCode: () -> Unit, onChange
         trailing = { IconBtn(Icons.Eye, if (show) "Hide the password" else "Show the password", { show = !show }, tint = if (show) Accent else Muted) }, onDone = ::signIn,
     )
     ErrorLine(error)
+    if (remember(server.url) { JellyfinApi.isExposed(server.url) }) Text(
+        "This address isn't encrypted. Others on the way could read your password. Use https if your server has it.",
+        Modifier.fillMaxWidth().clip(Radius.Field).background(WarnSoft).padding(12.dp), Warn, style = Type.Meta,
+    )
     AppButton(if (busy) "Signing in…" else "Sign in", ::signIn, Modifier.fillMaxWidth(), ButtonKind.Primary, enabled = name.isNotBlank() && !busy)
     if (server.quick) AppButton("Sign in with a code", onCode, Modifier.fillMaxWidth())
     AppButton("Change server", onChange, Modifier.fillMaxWidth(), ButtonKind.Ghost)

@@ -38,6 +38,13 @@ fun openPlayerIntent(context: Context): PendingIntent? = PendingIntent.getActivi
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
 )
 
+/** The system, headphones, watches and this app may see and control what plays. Other apps may not. */
+@OptIn(UnstableApi::class)
+class TrustedOnly(private val own: String) : MediaSession.Callback {
+    override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult =
+        if (controller.isTrusted || controller.packageName == own) super.onConnect(session, controller) else MediaSession.ConnectionResult.reject()
+}
+
 /** What the notification, headphones and other apps control: the same rules as the app's own buttons. */
 @OptIn(UnstableApi::class)
 class SteeredPlayer(player: Player, private val engine: PlaybackEngine) : ForwardingPlayer(player) {

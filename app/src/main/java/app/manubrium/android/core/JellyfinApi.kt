@@ -15,6 +15,7 @@ import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -41,6 +42,8 @@ class SignedOutException : IOException("Session expired — please sign in again
 
 /** Thin Jellyfin REST client (10.9+ routes). Calls work for the active account unless told otherwise. */
 class JellyfinApi(val http: OkHttpClient, private val accounts: Accounts) {
+    /** Passwords and changes go to the address they were meant for, never to where it points next. */
+    private val direct = http.newBuilder().followRedirects(false).build()
     val account: Account? get() = accounts.active.value
     private val uid: String get() = account?.userId ?: throw SignedOutException()
 
@@ -96,7 +99,7 @@ class JellyfinApi(val http: OkHttpClient, private val accounts: Accounts) {
             .method(method, content)
             .build()
         return withContext(Dispatchers.IO) {
-            http.newCall(request).await().use { response ->
+            (if (method == "GET") http else direct).newCall(request).await().use { response ->
                 val text = response.body.string()
                 if (response.code == 401 && from != null) {
                     accounts.forget(from.key) // only this one; the others stay signed in
@@ -113,6 +116,19 @@ class JellyfinApi(val http: OkHttpClient, private val accounts: Accounts) {
     // ---------- signing in ----------
 
     suspend fun publicInfo(server: String): PublicInfo = decode(call("GET", "/System/Info/Public", server = server))
+    /** The address [server] really answers at (it may send http on to https), and what is there. */
+    suspend fun findServer(server: String): Pair<String, PublicInfo> = withContext(Dispatchers.IO) {
+        val request = Request.Builder().url(url("/System/Info/Public", server = server)).header("Accept", "application/json").build()
+        http.newCall(request).await().use { response ->
+            if (!response.isSuccessful) throw ServerException(response.code, "${response.code} ${response.message}")
+            val info = decode<PublicInfo>(response.body.string())
+            if (info.id == null && info.version == null) throw IOException("Not a Jellyfin server")
+            val at = response.request.url.toString().substringBefore('?')
+            val found = if (at.endsWith("/System/Info/Public", ignoreCase = true)) at.dropLast("/System/Info/Public".length) else server
+            found.trimEnd('/') to info
+        }
+    }
+
     suspend fun publicUsers(server: String): List<User> = decode(call("GET", "/Users/Public", server = server))
 
     suspend fun signIn(server: String, name: String, password: String) {
@@ -274,6 +290,20 @@ class JellyfinApi(val http: OkHttpClient, private val accounts: Accounts) {
         fun normalizeServer(input: String): String {
             val typed = input.trim()
             return (if (Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(typed)) typed else "https://$typed").trimEnd('/')
+        }
+
+        /** Sent readable to anyone on the way: http to somewhere that isn't at home or in a VPN. */
+        fun isExposed(server: String): Boolean {
+            val url = server.toHttpUrlOrNull() ?: return false
+            if (url.isHttps) return false
+            val host = url.host
+            val n = host.split('.').map { it.toIntOrNull() }
+            return when {
+                ':' in host -> !(host == "::1" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80"))
+                n.size == 4 && n.all { it != null } -> !(n[0] == 10 || n[0] == 127 || n[0] == 192 && n[1] == 168 || n[0] == 172 && n[1]!! in 16..31 || n[0] == 169 && n[1] == 254 || n[0] == 100 && n[1]!! in 64..127)
+                '.' !in host -> false
+                else -> listOf(".local", ".lan", ".home", ".internal", ".home.arpa", ".ts.net").none { host.endsWith(it) }
+            }
         }
 
         inline fun <reified T> decode(text: String): T = JellyfinJson.decodeFromString(serializer<T>(), text)

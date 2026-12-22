@@ -244,7 +244,7 @@ class PlaybackEngine(private val graph: Graph) : Playback, Player.Listener {
         val steered = SteeredPlayer(next.exo, this)
         val current = session
         if (current == null) {
-            session = MediaSession.Builder(graph.app, steered).setId("manubrium").apply { openPlayerIntent(graph.app)?.let(::setSessionActivity) }.build()
+            session = MediaSession.Builder(graph.app, steered).setId("manubrium").setCallback(TrustedOnly(graph.app.packageName)).apply { openPlayerIntent(graph.app)?.let(::setSessionActivity) }.build()
         } else current.player = steered
         player.value = next.exo
         old?.release()
@@ -264,6 +264,8 @@ class PlaybackEngine(private val graph: Graph) : Playback, Player.Listener {
         val external = play.source.mediaStreams.filter { it.isSubtitle && it.deliveryMethod == "External" && it.deliveryUrl != null }.mapNotNull { s ->
             val type = subtitleType(s) ?: return@mapNotNull null
             val url = s.deliveryUrl!!
+            // a server may name its own files or a web address; only our own downloads are on this device
+            if (play.downloadId == null && !url.startsWith("/") && !url.startsWith("http://") && !url.startsWith("https://")) return@mapNotNull null
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(if (url.startsWith("/")) graph.api.account?.server + url else url))
                 .setId(EXTERNAL + s.index).setMimeType(type).setLanguage(s.language).build()
         }

@@ -36,6 +36,7 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density"
             android:exported="true"
             android:launchMode="singleTask"
+            android:taskAffinity=""
             android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -43,11 +44,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
-            <!-- manubrium://item/ID and manubrium://play/ID -->
+            <!-- manubrium://item/ID and manubrium://play/ID, for the widget and the TV home screen. Not for web pages. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="manubrium" android:host="item" />
                 <data android:scheme="manubrium" android:host="play" />
             </intent-filter>

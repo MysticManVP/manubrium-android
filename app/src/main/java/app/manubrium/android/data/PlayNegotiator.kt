@@ -98,7 +98,8 @@ class PlayNegotiator(private val graph: Graph) : Negotiator {
             )
             return PlaySource(source, url.toString(), if (source.supportsDirectPlay) PlayMethod.DirectPlay else PlayMethod.DirectStream, playSessionId = info.playSessionId)
         }
-        val converted = source.transcodingUrl ?: throw IOException(NO_WAY)
+        // a path on the same server, so the address can't be bent to another one
+        val converted = source.transcodingUrl?.takeIf { it.startsWith("/") && !it.startsWith("//") } ?: throw IOException(NO_WAY)
         val reasons = transcodeReasons(converted)
         return PlaySource(
             source,
