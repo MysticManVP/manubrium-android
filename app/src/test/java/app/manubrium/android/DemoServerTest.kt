@@ -10,6 +10,7 @@ import app.manubrium.android.player.Trickplay
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -147,6 +148,44 @@ class DemoServerTest {
         org.robolectric.RuntimeEnvironment.setQualifiers("+w360dp-h760dp-port")
         window.configurationChange(window.get().resources.configuration)
         shoot("player-upright")
+    }
+
+    /** What a converted download is: the server's pieces in one file, here from two sessions as after a pause. */
+    @Test
+    fun playsJoinedPieces() {
+        val movie = movie()
+        val file = java.io.File.createTempFile("joined", ".ts")
+        for (pieces in listOf(0..3, 4..7)) {
+            val play = run { graph.negotiator.resolve(movie.id, subIndex = -1, force = Negotiator.Force.All, maxBitrate = 1_500_000) }
+            fun read(url: okhttp3.HttpUrl) = run {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    graph.http.newCall(okhttp3.Request.Builder().url(url).header("Authorization", graph.api.authHeader()).build()).await().use { it.body.bytes() }
+                }
+            }
+            fun lines(url: okhttp3.HttpUrl) = String(read(url)).lines().filter { it.isNotBlank() && !it.startsWith("#") }
+            val master = play.url.toHttpUrl()
+            val list = master.resolve(lines(master).first())!!
+            val urls = lines(list)
+            for (n in pieces) file.appendBytes(read(list.resolve(urls[n])!!))
+            run { graph.negotiator.stopEncoding(play.playSessionId) }
+        }
+        val exo = app.manubrium.android.player.buildPlayer(graph, app.manubrium.android.player.PlayerSetup(Settings()), app.manubrium.android.player.SubtitleClock()).exo
+        try {
+            exo.setMediaItem(androidx.media3.common.MediaItem.fromUri(android.net.Uri.fromFile(file)), 15_000)
+            exo.prepare()
+            until("the joined file at 15 s") { exo.playerError != null || exo.playbackState == androidx.media3.common.Player.STATE_READY }
+            assertNull(exo.playerError)
+            assertTrue("length ${exo.duration}", exo.duration in 23_000..25_000)
+            assertTrue("seekable", exo.isCurrentMediaItemSeekable)
+            exo.play()
+            until("playing on past the join") { exo.currentPosition > 16_500 }
+            exo.seekTo(4_000)
+            until("the seek back") { exo.playbackState == androidx.media3.common.Player.STATE_READY && exo.currentPosition in 4_000..9_000 }
+            assertNull(exo.playerError)
+        } finally {
+            exo.release()
+            file.delete()
+        }
     }
 
     @Test

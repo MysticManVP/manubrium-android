@@ -40,6 +40,13 @@ If direct play fails in the decoder, it switches to a transcode at the same posi
 audio track or subtitles keeps direct play. DTS and TrueHD are decoded in the app when there is no receiver to take them.
 ASS subtitles are drawn with their own fonts and positions (libass), PGS and VobSub as the original images.
 
+## Downloads
+
+The original file, or a smaller version your server makes: the menu shows bitrate and size for each. Shows can be
+downloaded by season, with or without what you have watched. A smaller version comes in 3-second pieces (HLS) that
+are joined into one `.ts` file, so it can be paused and goes on where it was. It keeps one sound track, and text
+subtitles as separate files. The server's own rules for downloading and converting always apply.
+
 ## Where things are
 
 | | |
