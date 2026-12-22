@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import app.manubrium.android.core.DownloadQuality
 import app.manubrium.android.core.Graph
 import app.manubrium.android.core.ImageType
 import app.manubrium.android.core.Item
@@ -124,11 +125,11 @@ fun Graph.removeFromResume(item: Item) {
     }
 }
 
-fun Graph.download(ids: List<String>) = scope.launch {
+fun Graph.download(ids: List<String>, quality: DownloadQuality? = null) = scope.launch {
     var failed = 0
     var why = ""
     for (id in ids) try {
-        downloads.add(id)
+        downloads.add(id, quality)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
