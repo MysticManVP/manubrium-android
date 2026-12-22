@@ -32,6 +32,9 @@ class FakeServer : Dispatcher() {
     val address = web.url("/").toString().trimEnd('/')
     val asked = java.util.concurrent.CopyOnWriteArrayList<String>()
 
+    /** Converted episodes of the show s0 to have on the device, by id. */
+    var extraDownloads = emptyList<Pair<String, DownloadStatus>>()
+
     private val names = listOf("The Quiet Harbor", "Northern Line", "Paper Moons", "Salt and Signal", "Glasshouse", "A Longer Way Home Than Expected", "Ember", "Low Tide", "The Cartographer", "Winterlight", "Second Orbit", "Hollow Creek")
     private fun data(i: Int) = when (i % 4) {
         1 -> """"UserData":{"Played":true,"PlaybackPositionTicks":0}"""
@@ -63,7 +66,9 @@ class FakeServer : Dispatcher() {
             ""","CanDownload":true,"Taglines":["Tomorrow is on the air."],"Studios":[{"Name":"Harbor Films"}],"People":[{"Id":"d1","Name":"Ada Reyes","Type":"Director"},{"Id":"a1","Name":"Jonas Weil","Role":"The keeper","Type":"Actor"},{"Id":"a2","Name":"Mira Okafor","Role":"Edith","Type":"Actor"},{"Id":"a3","Name":"Theo Lindqvist","Role":"Mayor","Type":"Actor"}],
             "MediaSources":[{"Id":"m2","Container":"mkv","Size":8123456789,"MediaStreams":[{"Index":0,"Type":"Video","Codec":"hevc","Width":3840,"Height":1600,"VideoRangeType":"DOVIWithHDR10"},{"Index":1,"Type":"Audio","Codec":"eac3","Channels":6,"IsDefault":true}]}]""",
         )
-        path == "/Items/s0" -> series(0)
+        path == "/Items/m7" -> movie(7, ""","CanDownload":true""")
+        path == "/Items/s0" -> series(0, ""","CanDownload":false""") // as real servers say of every show
+        path == "/Items/e1" -> episode(1).dropLast(1) + ""","CanDownload":true}"""
         path == "/Items" && query("sortBy") == "Random" -> page((0..7).map { movie(it) })
         path == "/Items" && query("filters") == "IsPlayed" -> page((0..11).map { i -> episode(i).replace(data(i), """"UserData":{"Played":true,"LastPlayedDate":"${java.time.Instant.now().minusSeconds(86_400L * (i / 2))}"}""") } + movie(1).replace(data(1), """"UserData":{"Played":true,"LastPlayedDate":"${java.time.Instant.now()}"}"""))
         path == "/Items" && query("searchTerm") != null -> page((0..5).map { movie(it) } + series(0) + episode(1) + episode(2))
@@ -104,11 +109,16 @@ fun testGraph(app: Application, server: FakeServer, signedIn: Boolean = true): G
     val active = MutableStateFlow(if (signedIn) account else null)
     graph.swap("accounts", fake<Accounts>("getAll" to { accounts }, "getActive" to { active }, "deviceIdForSignIn" to { "test" }))
     val film = Item(id = "m2", name = "Paper Moons", type = "Movie", productionYear = 1992, imageTags = mapOf("Primary" to "p"))
+    fun copy(id: String, status: DownloadStatus, item: Item = film.copy(id = id), size: Long = 1_300_000_000, received: Long = size, quality: DownloadQuality? = null) =
+        Download(id = "d-$id", account = account.key, itemId = id, item = item, source = MediaSource(), size = size, received = received, status = status, quality = quality)
     val downloads = listOf(
         Download("d1", account.key, "m2", film, MediaSource(), size = 2_100_000_000, received = 903_000_000, status = DownloadStatus.Downloading),
         Download("d2", account.key, "m5", film.copy(id = "m5", name = "Winterlight"), MediaSource(), size = 1_300_000_000, received = 1_300_000_000, status = DownloadStatus.Done),
-    )
-    graph.swap("downloads", fake<Downloads>("getList" to { MutableStateFlow(downloads) }, "resumeTicks" to { 0L }, "freeBytes" to { 40_000_000_000L }))
+    ) + server.extraDownloads.map { (id, status) ->
+        val episode = Item(id = id, name = "Night Crossing", type = "Episode", seriesId = "s0", seriesName = "A Longer Way Home", parentIndexNumber = 1, indexNumber = 2)
+        copy(id, status, episode, 700_000_000, when (status) { DownloadStatus.Done -> 640_000_000; DownloadStatus.Queued -> 0; else -> 280_000_000 }, DownloadQuality("720p", 720, 4_000_000))
+    }
+    graph.swap("downloads", fake<Downloads>("add" to { server.asked += "ADD" }, "pause" to { server.asked += "PAUSE" }, "getList" to { MutableStateFlow(downloads) }, "resumeTicks" to { 0L }, "freeBytes" to { 40_000_000_000L }))
     graph.swap("negotiator", fake<Negotiator>("resolve" to { PlaySource(MediaSource(id = "m2", container = "mkv"), "", PlayMethod.DirectPlay) }))
     graph.swap("changes", fake<ServerChanges>("getChanged" to { MutableSharedFlow<Unit>() }))
     graph.swap("watchlist", fake<Watchlist>("getIds" to { MutableStateFlow(if (signedIn) listOf("m4", "s1", "m7") else emptyList()) }))

@@ -21,7 +21,9 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.unit.Density
 import androidx.test.core.app.ApplicationProvider
+import app.manubrium.android.core.DownloadStatus
 import app.manubrium.android.core.Graph
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import app.manubrium.android.ui.nav.*
 import android.content.pm.PackageManager
 import androidx.compose.ui.input.key.Key
@@ -48,7 +50,7 @@ import java.io.File
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 abstract class ScreensTest(private val size: String, private val font: Float = 1f) {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
-    private val server = FakeServer()
+    protected val server = FakeServer()
     protected lateinit var graph: Graph
 
     protected fun open(signedIn: Boolean = true, route: Any? = null, tab: Boolean = false) {
@@ -60,6 +62,16 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
     }
 
     protected fun waitFor(text: String) = rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    /** For what needs a second trip to the server: waitUntil alone doesn't run what the first one brought. */
+    private fun settle(there: () -> Boolean): Unit = repeat(150) {
+        if (there()) return@repeat
+        Thread.sleep(100)
+        rule.mainClock.advanceTimeBy(100)
+        rule.waitForIdle()
+    }
+
+    private fun has(description: String) = rule.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
 
     protected fun shoot(name: String) {
         val folder = System.getenv("shots") ?: return
@@ -111,6 +123,54 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
         rule.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = 0f) }
         waitFor("Low Tide")
         shoot("series-below")
+    }
+
+    @Test fun seriesActions() {
+        open(route = DetailsRoute("s0"))
+        waitFor("S1:E3")
+        if (size == "tv") {
+            assertTrue(rule.onAllNodesWithContentDescription("Download").fetchSemanticsNodes().isEmpty())
+            return
+        }
+        // the show says it can't be downloaded, as real ones do; its episodes say otherwise
+        settle { has("Download") }
+        assertTrue(has("Download"))
+        assertTrue(rule.onAllNodesWithContentDescription("Watchlist").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithContentDescription("More").performScrollTo().performClick()
+        waitFor("Add to watchlist")
+        shoot("series-more")
+    }
+
+    /** The button asks what to download instead of starting; a copy leads to Downloads. */
+    @Test fun movieDownload() {
+        if (size == "tv") return
+        open(route = DetailsRoute("m7"))
+        rule.waitUntil(15_000) { rule.onAllNodesWithContentDescription("Download").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Download").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertTrue(server.asked.none { it == "ADD" })
+        graph.navigator.to(DetailsRoute("m2"))
+        waitFor("Direct Play")
+        rule.onNodeWithContentDescription("43%").performScrollTo().performClick()
+        waitFor("Ready to watch")
+    }
+
+    @Test fun showComingIn() {
+        server.extraDownloads = listOf("e1" to DownloadStatus.Done, "e2" to DownloadStatus.Downloading, "e3" to DownloadStatus.Queued)
+        open(route = DetailsRoute("s0"))
+        waitFor("S1:E3")
+        if (size != "tv") {
+            settle { has("46%") }
+            assertTrue(has("46%")) // one done, one at 40, one not started
+            shoot("series-coming")
+        }
+        graph.navigator.tab(DownloadsRoute)
+        waitFor("In progress") // the finished ones may be below the fold
+        waitFor("Converting · 40% of about")
+        waitFor("720p")
+        shoot("downloads-converting")
+        rule.onNodeWithText("Pause all").performScrollTo().performClick()
+        rule.waitUntil(5000) { server.asked.count { it == "PAUSE" } == 3 } // the movie too
     }
 
     @Test fun library() {
