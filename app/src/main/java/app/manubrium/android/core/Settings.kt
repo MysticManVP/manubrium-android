@@ -25,6 +25,7 @@ data class Settings(
     val backgroundAudio: Boolean = false, // keep the sound going when the app is left
     val pictureInPicture: Boolean = true,
     val stillWatchingAfter: Int = 0, // ask after this many episodes in a row; 0 = never
+    val landscapePlayer: Boolean = true, // phones turn sideways for videos
     // player gestures
     val doubleTapSeek: Boolean = true,
     val seekStepSec: Int = 10,
