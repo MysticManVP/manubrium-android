@@ -40,6 +40,10 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else ForegroundInfo(NOTIFICATION, notification())
     }
 
+    /**
+     * Android may stop this early, at the latest after six hours in the foreground. The engine then puts the
+     * download back in the queue, and WorkManager runs an interrupted worker again by itself.
+     */
     override suspend fun doWork(): Result {
         // Android refuses this when the app isn't in use; the download then runs in shorter stretches
         runCatching { setForeground(getForegroundInfo()) }

@@ -34,10 +34,13 @@ import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okio.blackholeSink
+import okio.buffer
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.net.SocketTimeoutException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.TimeUnit
@@ -110,10 +113,13 @@ internal class DownloadEngine(
     private val retryMs: List<Long> = listOf(2000, 5000, 15_000, 30_000, 60_000),
     /** Always leave this much of the disk free. */
     private val spare: Long = 1L shl 30,
-    /** How long a piece of a converted copy may take: the server first has to start its encoder. */
-    pieceTimeoutMs: Long = 70_000,
+    /** How long a piece of a converted copy may take. Giving up stops the server's encoder, so a slow server would never get there. */
+    pieceTimeoutMs: Long = 240_000,
+    /** How long a subtitle may take that the server first has to find in a big file. */
+    extraTimeoutMs: Long = 300_000,
 ) {
     private val patient = http.newBuilder().readTimeout(pieceTimeoutMs, TimeUnit.MILLISECONDS).build()
+    private val veryPatient = http.newBuilder().readTimeout(extraTimeoutMs, TimeUnit.MILLISECONDS).build()
 
     private class Running(val id: String, val job: Job)
 
@@ -132,11 +138,14 @@ internal class DownloadEngine(
         scope.launch(Dispatchers.IO) { for (x in saves) runCatching { write() } }
     }
 
-    private fun write() {
+    private fun write() = synchronized(saves) {
         val list = state.value
         store.parentFile?.mkdirs()
         val new = File(store.path + ".tmp")
-        new.writeText(JSON.encodeToString(list))
+        FileOutputStream(new).use {
+            it.write(JSON.encodeToString(list).toByteArray())
+            it.fd.sync() // or a power cut could leave an empty list under the real name
+        }
         Files.move(new.toPath(), store.toPath(), StandardCopyOption.REPLACE_EXISTING)
     }
 
@@ -238,6 +247,12 @@ internal class DownloadEngine(
 
     private class SignedOut : IOException()
 
+    /** The server has no such piece. */
+    private class NoPiece(message: String) : IOException(message)
+
+    /** The piece that the last session of a converted copy didn't have. */
+    private class Missing(var piece: Int = -1)
+
     private fun request(download: SavedDownload, path: String): Request.Builder {
         val access = access(download.account) ?: throw SignedOut()
         return Request.Builder().url(access.server.trimEnd('/') + path).header("Authorization", access.header)
@@ -267,11 +282,39 @@ internal class DownloadEngine(
         val start = get(id) ?: return
         if ("video" in start.parts) return
         val place = folder(start)
-        for (extra in start.extras) {
-            if (extra.part in start.parts) continue
-            // a missing poster or subtitle doesn't stop the download
+        extras(id, place, http)
+        // the app was closed just before it could note that the file is finished
+        val finished = start.size > 0 && start.received == start.size && (start.quality == null || start.pieces == start.piecesTotal) &&
+            withContext(Dispatchers.IO) { place.size(start.file) } == start.size
+        val part = start.file + PART
+        if (!finished) {
+            if (start.quality != null) {
+                val missing = Missing()
+                persist({ get(id)?.pieces?.toLong() ?: 0 }) { converted(id, place, part, missing) }
+            } else persist({ withContext(Dispatchers.IO) { place.size(part) } ?: 0 }) { from -> video(id, place, part, from) }
+        }
+        // the server may need minutes to find a subtitle in a big file
+        if (start.quality != null) extras(id, place, veryPatient)
+        val uri = withContext(Dispatchers.IO) {
+            if (finished) place.uri(start.file)
+            else {
+                runCatching { write() } // so that "finished" can be seen above
+                place.rename(part, start.file)
+            }
+        }
+        change(id) { it.copy(parts = it.parts + ("video" to uri)) }
+    }
+
+    /** Fetches the subtitles, fonts and poster that aren't here yet. A missing one doesn't stop the download. */
+    private suspend fun extras(id: String, place: DownloadFolder, client: OkHttpClient) {
+        val download = get(id) ?: return
+        var slow = false
+        for (extra in download.extras) {
+            if (extra.part in download.parts) continue
+            // one took too long, so the others would too: they come after the video
+            if (slow && (extra.part.startsWith("sub-") || extra.part.startsWith("ass-"))) continue
             try {
-                receive(request(start, extra.path).build()) { response ->
+                receive(request(download, extra.path).build(), client) { response ->
                     if (response.isSuccessful) {
                         place.open(extra.file, append = false).use { out -> response.body.byteStream().copyTo(out) }
                         val uri = place.uri(extra.file)
@@ -280,13 +323,9 @@ internal class DownloadEngine(
                 }
             } catch (e: IOException) {
                 if (e is Stop || e is SignedOut) throw e
+                if (e is SocketTimeoutException && download.quality != null && client === http) slow = true
             }
         }
-        val part = start.file + PART
-        if (start.quality != null) persist({ get(id)?.pieces?.toLong() ?: 0 }) { converted(id, place, part) }
-        else persist({ withContext(Dispatchers.IO) { place.size(part) } ?: 0 }) { from -> video(id, place, part, from) }
-        val uri = withContext(Dispatchers.IO) { place.rename(part, start.file) }
-        change(id) { it.copy(parts = it.parts + ("video" to uri)) }
     }
 
     /** Tries again after a failure, and gives up when that keeps bringing nothing new. */
@@ -355,7 +394,7 @@ internal class DownloadEngine(
     }
 
     /** One play session's worth of a converted copy: all that is left of it, unless something fails. */
-    private suspend fun converted(id: String, place: DownloadFolder, part: String) {
+    private suspend fun converted(id: String, place: DownloadFolder, part: String, missing: Missing) {
         val before = get(id) ?: throw CancellationException()
         val kept = withContext(Dispatchers.IO) { place.size(part) } ?: 0
         if (before.pieces > 0 && before.pieces == before.piecesTotal && kept >= before.received) {
@@ -390,7 +429,15 @@ internal class DownloadEngine(
                     try {
                         for (n in (if (fits) before.pieces else 0) until pieces.size) {
                             // one after the other: the server converts ahead by itself
-                            val length = piece(before, pieces[n], place, part, out)
+                            val length = try {
+                                piece(before, pieces[n], place, part, out)
+                            } catch (e: NoPiece) {
+                                val again = missing.piece == n
+                                missing.piece = n
+                                if (!again || !endsBefore(n, before, pieces, place, part)) throw e
+                                change(id) { it.copy(pieces = pieces.size, size = it.received) }
+                                break
+                            }
                             val save = (n + 1) % SAVE_EVERY == 0
                             if (save) settle(out)
                             change(id, save) {
@@ -421,6 +468,21 @@ internal class DownloadEngine(
         }
     }
 
+    /**
+     * The list of pieces is made from the length the file claims to have. When the picture ends a little
+     * earlier, the server never makes the last one or two. [n] is known to be missing.
+     */
+    private suspend fun endsBefore(n: Int, download: SavedDownload, pieces: List<HttpUrl>, place: DownloadFolder, part: String): Boolean {
+        if (n == 0 || n < pieces.size - 2) return false
+        if (n == pieces.size - 1) return true
+        return try {
+            piece(download, pieces.last(), place, part, blackholeSink().buffer().outputStream())
+            false // a hole, not the end
+        } catch (_: NoPiece) {
+            true
+        }
+    }
+
     /** What the list says is in the file should be there after a power cut too. */
     private fun settle(out: OutputStream) {
         runCatching { (out as? FileOutputStream)?.fd?.sync() }
@@ -428,7 +490,8 @@ internal class DownloadEngine(
 
     private fun refused(download: SavedDownload, status: Int) {
         if (status != 401 && status != 403) return
-        throw if (access(download.account) == null) SignedOut() else Stop(FORBIDDEN)
+        if (access(download.account) == null) throw SignedOut()
+        if (status == 403) throw Stop(FORBIDDEN)
     }
 
     /** From the running session. [url] was checked by [HlsPlaylist]. */
@@ -438,7 +501,8 @@ internal class DownloadEngine(
         return receive(request, patient) { response ->
             if (response.request.url.host != url.host) throw Stop("The server pointed to another address, so the download was stopped.")
             refused(download, response.code)
-            // 404 too: it's the session that is gone. Asking for a new one tells whether the title is.
+            // 404 too: it's the session that is gone. Asking for a new one tells whether the title is, or the sign-in (401).
+            if (response.code == 404 || response.code == 500) throw NoPiece("HTTP ${response.code}")
             if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
             use(response)
         }
@@ -460,6 +524,7 @@ internal class DownloadEngine(
             onDisk { out.write(buffer, 0, n) }
             received += n
         }
+        if (received == 0L && length <= 0) throw NoPiece("empty piece")
         if (received == 0L || (length >= 0 && received != length)) throw IOException("connection closed early")
         received
     }
