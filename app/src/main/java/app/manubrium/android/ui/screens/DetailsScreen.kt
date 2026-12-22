@@ -101,6 +101,8 @@ private class Extras(
     val episodes: Loaded<List<Item>>?,
     val season: String?,
     val pickSeason: (String) -> Unit,
+    /** The show's episodes may be downloaded. */
+    val mayDownload: Boolean,
 )
 
 @Composable
@@ -125,7 +127,11 @@ private fun extras(graph: Graph, item: Item, full: Boolean, firstSeason: String?
     // stays on that season, even once its last episode is watched
     LaunchedEffect(season) { if (season != null) picked = season }
     val episodes = if (series) cached(graph, "episodes:$season", enabled = season != null) { graph.api.episodes(id, season).items } else null
-    return Extras(similar.value ?: none, nextUp.value?.firstOrNull(), children.value, trailers.value ?: none, special.value ?: none, seasons, episodes, season) { picked = it }
+    // a show itself always says it can't be downloaded, so one of its episodes is asked
+    val sample = episodes?.value?.firstOrNull { it.locationType != "Virtual" }
+    val asked = cached(graph, "candownload:$id", 600_000, live = false, enabled = sample != null && sample.canDownload == null) { graph.api.item(sample!!.id) }
+    val mayDownload = (sample?.canDownload ?: asked.value?.canDownload) == true
+    return Extras(similar.value ?: none, nextUp.value?.firstOrNull(), children.value, trailers.value ?: none, special.value ?: none, seasons, episodes, season, { picked = it }, mayDownload)
 }
 
 @Composable
@@ -393,8 +399,9 @@ private fun Actions(graph: Graph, s: PageState, onInfo: () -> Unit) {
     val downloads by graph.downloads.list.collectAsStateWithLifecycle()
     val listed = item.id in list
     val copy = downloads.find { it.itemId == item.id }
-    val download = rememberDownloader(graph)
     var more by remember { mutableStateOf(false) }
+    var downloading by remember { mutableStateOf(false) }
+    val series = item.type == "Series"
     fun start(fromStart: Boolean) {
         val here = graph.remote.selected.value == null && !graph.together.inGroup
         if (s.versionPicked && here) graph.play(PlayRequest(item.id, if (fromStart) 0 else ticks, mediaSourceId = item.mediaSources.first().id)) else graph.play(item, fromStart)
@@ -410,14 +417,25 @@ private fun Actions(graph: Graph, s: PageState, onInfo: () -> Unit) {
     val round = buildList {
         add(Toggle("Watched", Icons.Check, s.played, Good, s.onPlayed))
         add(Toggle("Favorite", Icons.Heart, s.favorite, Favorite, s.onFavorite))
-        if (item.listable) add(Toggle("Watchlist", Icons.Bookmark, listed, Accent, { graph.listTitle(item, !listed) }))
+        if (item.type == "Movie") add(Toggle("Watchlist", Icons.Bookmark, listed, Accent, { graph.listTitle(item, !listed) }))
         if (playable && item.canDownload == true && !m.tv) add(
             Toggle(
                 if (copy == null) "Download" else if (copy.status == DownloadStatus.Done) "Downloaded" else "${copy.percent}%",
-                Icons.Download, copy != null, Good, { if (copy != null) graph.navigator.tab(DownloadsRoute) else download(listOf(item.id)) },
+                Icons.Download, copy != null, Good, { if (copy != null) graph.navigator.tab(DownloadsRoute) else downloading = true },
                 part = copy?.takeIf { it.status != DownloadStatus.Done }?.let { it.percent / 100f },
             ),
         )
+        if (series && s.more.mayDownload && !m.tv) {
+            val here = downloads.filter { it.item.seriesId == item.id }
+            val coming = here.any { it.status != DownloadStatus.Done }
+            val percent = if (coming) here.sumOf { if (it.status == DownloadStatus.Done) 100 else it.percent } / here.size else 100
+            add(
+                Toggle(
+                    if (here.isEmpty()) "Download" else if (coming) "$percent%" else "Downloaded",
+                    Icons.Download, here.isNotEmpty(), Good, { downloading = true }, part = if (coming) percent / 100f else null,
+                ),
+            )
+        }
         if (s.full && !item.isFolder || item.listable) add(Toggle("More", Icons.More, null, TextMain, { more = true }))
     }
     if (m.compact) {
@@ -432,6 +450,11 @@ private fun Actions(graph: Graph, s: PageState, onInfo: () -> Unit) {
         for (t in round) RoundAction(t)
     }
     if (more) MoreSheet(graph, s, onInfo) { more = false }
+    if (downloading) {
+        val seasons = s.more.seasons?.value
+        if (!series) DownloadSheet(graph, downloadTitle(item), listOf(item), onClose = { downloading = false })
+        else if (seasons != null) SeasonsSheet(graph, item, seasons) { downloading = false }
+    }
 }
 
 /** [on] null: a plain button. [part]: how far a download is. */
@@ -491,6 +514,11 @@ private fun MoreSheet(graph: Graph, s: PageState, onInfo: () -> Unit, onClose: (
             else if (online != null) SheetRow("Watch the trailer", { onClose(); graph.openWeb(context, online.url) }, icon = Icons.Play, hint = "Opens outside Manubrium")
             SheetRow("Play on another device", { step = "device" }, icon = Icons.Devices)
             SheetRow("Add to playlist", { step = "playlist" }, icon = Icons.Playlist)
+            if (item.type == "Series") {
+                val list by graph.watchlist.ids.collectAsStateWithLifecycle()
+                val listed = item.id in list
+                SheetRow(if (listed) "Remove from watchlist" else "Add to watchlist", { onClose(); graph.listTitle(item, !listed) }, icon = Icons.Bookmark)
+            }
             for (c in collections) SheetRow("Go to ${c.name}", { onClose(); graph.openItem(c) }, icon = Icons.Library)
             if (item.playable) SheetRow("Playback info", { onClose(); onInfo() }, icon = Icons.Info)
         }
@@ -504,8 +532,9 @@ private fun LazyListScope.episodes(graph: Graph, series: Item, more: Extras, m: 
     val episodes = more.episodes ?: return
     item("seasons") {
         val downloads by graph.downloads.list.collectAsStateWithLifecycle()
-        val download = rememberDownloader(graph)
-        val missing = episodes.value.orEmpty().filter { e -> e.locationType != "Virtual" && downloads.none { it.itemId == e.id } }
+        val missing = missingOf(episodes.value.orEmpty(), downloads)
+        var picking by remember { mutableStateOf<List<Item>?>(null) }
+        val season = seasons.value?.find { it.id == more.season }
         val pills: @Composable (Modifier) -> Unit = { mod ->
             LazyRow(mod, contentPadding = PaddingValues(horizontal = m.side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(seasons.value.orEmpty(), { it.id }) { s ->
@@ -514,9 +543,8 @@ private fun LazyListScope.episodes(graph: Graph, series: Item, more: Extras, m: 
             }
         }
         val button: @Composable () -> Unit = {
-            // seasons don't say whether they may be downloaded, but their show and its episodes do
-            if (missing.any { it.canDownload != false } && series.canDownload != false && !m.tv) {
-                AppButton("Download season", { download(missing.map { it.id }) }, Modifier.padding(horizontal = m.side), icon = Icons.Download, small = true)
+            if (missing.isNotEmpty() && more.mayDownload && !m.tv) {
+                AppButton("Download season", { picking = missing }, Modifier.padding(horizontal = m.side), icon = Icons.Download, small = true)
             }
         }
         if (m.compact) Column(Modifier.padding(top = 28.dp)) {
@@ -526,6 +554,7 @@ private fun LazyListScope.episodes(graph: Graph, series: Item, more: Extras, m: 
             pills(Modifier.weight(1f))
             button()
         }
+        picking?.let { list -> DownloadSheet(graph, listOfNotNull(series.name, season?.name).joinToString(" · "), list, onClose = { picking = null }) }
     }
     val known = episodes.value
     when {
