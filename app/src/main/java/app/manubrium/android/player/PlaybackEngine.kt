@@ -72,6 +72,7 @@ class PlaybackEngine(private val graph: Graph) : Playback, Player.Listener {
 
     /** Where playback is about to start, until the player has been told. */
     private var pendingMs: Long? = null
+    private var account: String? = null // who is watching
     private var started: String? = null // play session the server knows about
     private var tracksApplied = false
     private var inARow = 0
@@ -91,6 +92,7 @@ class PlaybackEngine(private val graph: Graph) : Playback, Player.Listener {
         val speed = if (together.inGroup) 1f else state.value.speed
         finish()
         this.request = request
+        account = graph.accounts.active.value?.key
         retries = 0
         recoveries.clear()
         skipped = null
@@ -130,6 +132,8 @@ class PlaybackEngine(private val graph: Graph) : Playback, Player.Listener {
         pendingMs = null
         started = null
         if (play == null || report == null) return
+        // switched accounts meanwhile: this position isn't the new one's
+        if (graph.accounts.active.value?.key != account) return
         saveOffline(report.positionTicks / TICKS_PER_MS)
         graph.cache.touch(s.item?.id, s.item?.seriesId)
         graph.scope.launch {
@@ -169,10 +173,9 @@ class PlaybackEngine(private val graph: Graph) : Playback, Player.Listener {
             lookAhead(item, copy)
         }
 
-        val limit = load.quality.takeIf { it > 0 } ?: networkLimit()
         val sourceId = state.value.play?.takeIf { !first }?.source?.id ?: request.mediaSourceId
         suspend fun ask(audio: Int?, sub: Int?, force: Negotiator.Force) =
-            graph.negotiator.resolve(id, (pendingMs ?: load.startMs) * TICKS_PER_MS, audio, sub, sourceId, force, limit, load.burnImages)
+            graph.negotiator.resolve(id, (pendingMs ?: load.startMs) * TICKS_PER_MS, audio, sub, sourceId, force, load.quality, load.burnImages)
 
         var force = load.force
         var play = if (copy != null) graph.downloads.playSource(copy) else ask(load.audio, load.sub, force)
@@ -310,12 +313,6 @@ class PlaybackEngine(private val graph: Graph) : Playback, Player.Listener {
             }
             state.update { if (it.item?.id == item.id) it.copy(next = next) else it }
         }
-    }
-
-    private fun networkLimit(): Long {
-        val s = graph.settings.now
-        val metered = graph.app.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
-        return listOf(s.maxBitrate, if (metered) s.maxBitrateMobile else 0).filter { it > 0 }.minOrNull() ?: 0
     }
 
     // ---------- tracks ----------

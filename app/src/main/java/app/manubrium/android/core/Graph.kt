@@ -67,7 +67,10 @@ class Graph(val app: Application) {
 
     fun start() {
         scope.launch {
-            accounts.active.distinctUntilChangedBy { it?.key }.drop(1).collect { cache.clear() }
+            accounts.active.distinctUntilChangedBy { it?.key }.drop(1).collect {
+                cache.clear()
+                if (playback.state.value.active) playback.close()
+            }
         }
         together.start()
         remoteTarget.start()
