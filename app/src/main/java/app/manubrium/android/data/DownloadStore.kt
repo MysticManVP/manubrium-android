@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Environment
 import android.provider.DocumentsContract
 import androidx.core.net.toUri
+import app.manubrium.android.core.Account
 import app.manubrium.android.core.Download
 import app.manubrium.android.core.DownloadOption
 import app.manubrium.android.core.DownloadQuality
@@ -12,11 +13,14 @@ import app.manubrium.android.core.Downloads
 import app.manubrium.android.core.Graph
 import app.manubrium.android.core.Item
 import app.manubrium.android.core.LiveSocket
+import app.manubrium.android.core.JellyfinApi
 import app.manubrium.android.core.MediaSource
 import app.manubrium.android.core.PlayMethod
 import app.manubrium.android.core.PlaySource
+import app.manubrium.android.core.PlaybackInfo
 import app.manubrium.android.core.SignedOutException
 import app.manubrium.android.core.TICKS_PER_MS
+import app.manubrium.android.core.User
 import app.manubrium.android.core.UserData
 import app.manubrium.android.core.quietly
 import kotlinx.coroutines.CancellationException
@@ -45,6 +49,10 @@ internal fun downloadId(account: String, itemId: String): String =
 
 private val EXTENSION = Regex("[A-Za-z0-9]{1,5}")
 private val FONT = Regex("font|opentype|truetype", RegexOption.IGNORE_CASE)
+
+private const val NO_DOWNLOAD = "Your account isn't allowed to download from this server."
+private const val NO_CONVERT = "Your account isn't allowed to convert video on this server."
+private const val NO_DIRECT_PLAY = "This file only plays here after the server converts it, so a downloaded copy wouldn't work."
 
 /** The form a text subtitle is saved in: its own, so nothing of its styling is lost. */
 internal fun subtitleForm(codec: String?): String = when (codec?.lowercase()) {
@@ -105,9 +113,13 @@ class DownloadStore(private val graph: Graph) : Downloads {
         http = graph.http,
         scope = graph.scope,
         folder = { d -> if (d.tree == null) PlainFolder(files, d.path) else PickedFolder(graph.app, d.tree.toUri(), d.path) },
-        access = { key -> graph.accounts.all.value.find { it.key == key }?.let { Access(it.server, graph.api.authHeader(it.token, it.deviceId)) } },
+        access = { key -> account(key)?.let { Access(it.server, graph.api.authHeader(it.token, it.deviceId)) } },
+        convert = { convert(it) },
+        stopConverting = { d, session -> stopConverting(d, session) },
     )
     private val loading = graph.scope.async(Dispatchers.IO) { engine.load() }
+
+    private fun account(key: String) = graph.accounts.all.value.find { it.key == key }
 
     /** Read behind the scenes at start. Whoever needs the list before that is done waits a moment. */
     private fun ready() {
@@ -139,7 +151,32 @@ class DownloadStore(private val graph: Graph) : Downloads {
         if (engine.needsWork() || (restart && busy)) DownloadWorker.enqueue(graph.app, graph.settings.now.downloadOnWifiOnly)
     }
 
-    override suspend fun options(items: List<Item>): List<DownloadOption> = emptyList() // STUB
+    override suspend fun options(items: List<Item>): List<DownloadOption> {
+        val there = withSources(items.filter { it.locationType != "Virtual" })
+        val options = downloadOptions(there)
+        if (options.isEmpty()) return options
+        val mayConvert = options.size == 1 || quietly { graph.api.me() }?.policy?.enableVideoPlaybackTranscoding != false
+        // asking the server about every file of a season takes too long: add() checks each one
+        val unplayable = there.size == 1 && quietly { playsAsItIs(there[0].id) }?.let { it.method != PlayMethod.DirectPlay } == true
+        return options.map {
+            when {
+                it.quality == null && unplayable -> it.copy(problem = NO_DIRECT_PLAY)
+                it.quality != null && !mayConvert -> it.copy(problem = NO_CONVERT)
+                else -> it
+            }
+        }
+    }
+
+    /** Lists of episodes come without their files. */
+    private suspend fun withSources(items: List<Item>): List<Item> {
+        val found = items.filter { it.mediaSources.isEmpty() }.map { it.id }.chunked(50).flatMap { ids ->
+            graph.api.items(mapOf("ids" to ids, "fields" to "MediaSources", "limit" to ids.size, "enableImages" to false, "enableUserData" to false)).items
+        }.associate { it.id to it.mediaSources }
+        return items.map { if (it.mediaSources.isEmpty()) it.copy(mediaSources = found[it.id].orEmpty()) else it }
+    }
+
+    // subtitles off: one that has to be drawn in would make the server want to convert the video
+    private suspend fun playsAsItIs(itemId: String) = graph.negotiator.resolve(itemId, subIndex = -1, maxBitrate = MAX_BITRATE.toLong())
 
     override suspend fun add(itemId: String, quality: DownloadQuality?) = coroutineScope {
         loading.join()
@@ -148,11 +185,25 @@ class DownloadStore(private val graph: Graph) : Downloads {
         if (!isId(itemId) || engine.get(id) != null) return@coroutineScope
         val segments = async { graph.api.segments(itemId) }
         val item = graph.api.item(itemId)
-        if (item.canDownload == false) throw IOException("Your account isn't allowed to download from this server.")
-        // subtitles off: one that has to be drawn in would make the server want to convert the video
-        val play = graph.negotiator.resolve(itemId, subIndex = -1, maxBitrate = MAX_BITRATE.toLong())
-        if (play.method != PlayMethod.DirectPlay) throw IOException("This file only plays here after the server converts it, so a downloaded copy wouldn't work.")
-        val source = play.source.copy(defaultSubtitleStreamIndex = item.mediaSources.find { it.id == play.source.id }?.defaultSubtitleStreamIndex)
+        if (item.canDownload == false) throw IOException(NO_DOWNLOAD)
+        val audio: Int?
+        val source: MediaSource
+        val size: Long
+        if (quality == null) {
+            val play = playsAsItIs(itemId)
+            if (play.method != PlayMethod.DirectPlay) throw IOException(NO_DIRECT_PLAY)
+            source = play.source.copy(defaultSubtitleStreamIndex = item.mediaSources.find { it.id == play.source.id }?.defaultSubtitleStreamIndex)
+            audio = null
+            size = source.size ?: 0
+        } else {
+            val original = item.mediaSources.firstOrNull() ?: throw IOException("The server has no file for this title.")
+            mayConvert(account)
+            audio = keptAudio(original, graph.tracks.pick(item, original, graph.settings.now).audio)
+            // asked now so that a title the server won't convert says so right away
+            val answer = askToConvert(account, itemId, quality, original.id, audio).first
+            size = convertedBytes(item, quality)
+            source = convertedSource(answer.copy(defaultSubtitleStreamIndex = original.defaultSubtitleStreamIndex), quality, audio, size)
+        }
         val name = safeName(downloadTitle(item))
         val container = source.container.orEmpty().substringBefore(',').lowercase()
         engine.add(
@@ -160,18 +211,56 @@ class DownloadStore(private val graph: Graph) : Downloads {
                 id = id,
                 account = account.key,
                 itemId = itemId,
-                item = item,
+                // what is shown about the copy comes from the item too
+                item = if (quality == null) item else item.copy(mediaSources = listOf(source), mediaStreams = source.mediaStreams),
                 source = source,
                 segments = segments.await(),
-                size = source.size ?: 0,
+                size = size,
                 addedAt = System.currentTimeMillis(),
                 tree = graph.settings.now.downloadFolder,
                 path = listOfNotNull(item.seriesName?.takeIf { item.type == "Episode" && it.isNotBlank() }?.let(::safeName), "$name [${id.take(6)}]"),
                 file = "$name.${if (EXTENSION.matches(container)) container else "mkv"}",
                 extras = extrasFor(item, source),
+                quality = quality,
+                audioIndex = audio,
             ),
         )
         work(restart = false)
+    }
+
+    // ---------- converted copies ----------
+
+    private suspend fun mayConvert(account: Account) {
+        if (graph.api.get<User>("/Users/Me", account = account).policy?.enableVideoPlaybackTranscoding == false) throw Stop(NO_CONVERT)
+    }
+
+    /** The server's description of the file, with the address of its converted playlist, and the play session. */
+    private suspend fun askToConvert(account: Account, itemId: String, quality: DownloadQuality, sourceId: String, audio: Int?): Pair<MediaSource, String?> {
+        val body = conversionRequest(account.userId, quality, sourceId, audio)
+        val info = JellyfinApi.decode<PlaybackInfo>(graph.api.call("POST", "/Items/$itemId/PlaybackInfo", mapOf("userId" to account.userId), body, account))
+        if (info.errorCode == "NotAllowed") throw Stop(NO_CONVERT)
+        if (info.errorCode == "RateLimitExceeded") throw IOException("Too many streams are playing on this account right now.")
+        val source = info.mediaSources.find { it.id == sourceId }?.let(::withoutKeys)
+        // a path on the same server, so the address can't be bent to another one
+        if (source?.transcodingUrl?.let { it.startsWith("/") && !it.startsWith("//") } != true) throw Stop("The server couldn't convert this title.")
+        return source to info.playSessionId
+    }
+
+    /** A fresh session for a download that starts or goes on. The owner may have taken a permission back since. */
+    private suspend fun convert(d: SavedDownload): Conversion {
+        val account = account(d.account) ?: throw IOException("Sign in again to carry on.")
+        val quality = d.quality ?: throw Stop("This download isn't a converted copy.")
+        if (graph.api.get<Item>("/Items/${d.itemId}", mapOf("userId" to account.userId), account).canDownload == false) throw Stop(NO_DOWNLOAD)
+        mayConvert(account)
+        val (source, session) = askToConvert(account, d.itemId, quality, d.source.id, d.audioIndex)
+        return Conversion(source.transcodingUrl!!, session)
+    }
+
+    private suspend fun stopConverting(d: SavedDownload, playSessionId: String?) {
+        // without a session the server would stop everything this device has going, playback too
+        if (playSessionId.isNullOrEmpty()) return
+        val account = account(d.account) ?: return
+        quietly { graph.api.call("DELETE", "/Videos/ActiveEncodings", mapOf("deviceId" to account.deviceId, "playSessionId" to playSessionId), account = account) }
     }
 
     override fun pause(id: String) {
@@ -275,7 +364,7 @@ class DownloadStore(private val graph: Graph) : Downloads {
             // without a connection this throws, and the watched one stays until next time
             val after = graph.api.episodeIdsFrom(d.item, settings.smartDownloadCount + 1).filter { it != d.itemId }.take(settings.smartDownloadCount)
             if (graph.accounts.active.value?.key != account) return
-            after.forEach { quietly { add(it) } }
+            after.forEach { quietly { add(it, d.quality) } }
             engine.remove(d.id)
         }
     }

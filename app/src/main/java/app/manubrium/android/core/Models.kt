@@ -231,6 +231,7 @@ data class UserPolicy(
     val isAdministrator: Boolean = false,
     val enableContentDownloading: Boolean = true,
     val enableMediaPlayback: Boolean = true,
+    val enableVideoPlaybackTranscoding: Boolean = true,
     val enableSubtitleManagement: Boolean = false,
     val enableRemoteControlOfOtherUsers: Boolean = false,
     val enableSharedDeviceControl: Boolean = false,

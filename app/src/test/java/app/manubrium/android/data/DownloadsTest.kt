@@ -55,6 +55,16 @@ class DownloadsTest {
         assertEquals("file:///4.srt", offline.mediaStreams[3].deliveryUrl)
     }
 
+    @Test fun `a converted copy saves and plays only text subtitles`() {
+        val converted = convertedSource(source, DOWNLOAD_QUALITIES.last(), null, 0)
+        val extras = extrasFor(item, converted)
+        // no pictures of words; fonts because one subtitle is styled
+        assertEquals(listOf("sub-2", "ass-3", "sub-4", "sub-6", "font-7", "poster"), extras.map { it.part })
+        val offline = offlineSource(converted, mapOf("sub-2" to "file:///2.srt"))
+        assertEquals(listOf(0, 2), offline.mediaStreams.map { it.index })
+        assertEquals("External", offline.mediaStreams[1].deliveryMethod)
+    }
+
     @Test fun `next downloaded episode`() {
         fun episode(show: String, season: Int, number: Int) = Item(id = "$show$season$number", type = "Episode", seriesId = show, parentIndexNumber = season, indexNumber = number)
         val all = listOf(episode("a", 2, 1), episode("a", 1, 9), episode("b", 1, 2), episode("a", 1, 1))

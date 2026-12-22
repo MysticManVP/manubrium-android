@@ -134,6 +134,7 @@ class PlayNegotiator(private val graph: Graph) : Negotiator {
     }
 
     override suspend fun stopEncoding(playSessionId: String?) {
+        if (playSessionId.isNullOrEmpty()) return // the server would stop downloads being converted too
         val device = graph.accounts.active.value?.deviceId ?: return
         quietly { graph.api.call("DELETE", "/Videos/ActiveEncodings", mapOf("deviceId" to device, "playSessionId" to playSessionId)) }
     }
