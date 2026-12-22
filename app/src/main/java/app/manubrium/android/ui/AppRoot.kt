@@ -48,6 +48,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -156,11 +159,11 @@ private fun SignedIn(graph: Graph, inPictureInPicture: Boolean, playerShowing: M
                 Column {
                     Box(Modifier.weight(1f)) { Screens(graph, nav) }
                     StatusBars(graph)
-                    BottomBar(graph, nav)
+                    BarText { BottomBar(graph, nav) }
                 }
             } else {
                 Row {
-                    SideRail(graph, nav)
+                    BarText { SideRail(graph, nav) }
                     Column(Modifier.weight(1f)) {
                         Box(Modifier.weight(1f)) { Screens(graph, nav) }
                         StatusBars(graph)
@@ -226,11 +229,24 @@ private fun TabIcon(graph: Graph, tab: Tab) {
 }
 
 @Composable
+private fun NavHostController.opens(graph: Graph, tab: Tab): () -> Unit {
+    val here = isAt(tab)
+    return { if (here) graph.navigator.reselected.tryEmit(tab.route) else tab(tab.route) }
+}
+
+/** The names in the bars have no room to grow beyond this; the icons say the same. */
+@Composable
+private fun BarText(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f)), content = content)
+}
+
+@Composable
 private fun BottomBar(graph: Graph, nav: NavHostController) {
     NavigationBar(containerColor = Bg2, tonalElevation = 0.dp) {
         for (tab in TABS) NavigationBarItem(
             selected = nav.isAt(tab),
-            onClick = { nav.tab(tab.route) },
+            onClick = nav.opens(graph, tab),
             icon = { TabIcon(graph, tab) },
             label = { Text(tab.name, style = Type.Chip) },
             colors = NavigationBarItemDefaults.colors(selectedIconColor = TextMain, selectedTextColor = TextMain, indicatorColor = Selected, unselectedIconColor = Muted, unselectedTextColor = Muted),
@@ -241,11 +257,15 @@ private fun BottomBar(graph: Graph, nav: NavHostController) {
 @Composable
 private fun SideRail(graph: Graph, nav: NavHostController) {
     val colors = NavigationRailItemDefaults.colors(selectedIconColor = TextMain, selectedTextColor = TextMain, indicatorColor = Selected, unselectedIconColor = Muted, unselectedTextColor = Muted)
-    NavigationRail(containerColor = Bg2, header = { app.manubrium.android.ui.components.BrandMark(Modifier.padding(top = 8.dp).size(32.dp)) }) {
+    // a phone on its side has no room for the logo and the names
+    val short = LocalMetrics.current.short
+    NavigationRail(containerColor = Bg2, header = if (short) null else ({ app.manubrium.android.ui.components.BrandMark(Modifier.padding(top = 8.dp).size(32.dp)) })) {
         Spacer(Modifier.weight(1f))
-        for (tab in TABS) NavigationRailItem(nav.isAt(tab), { nav.tab(tab.route) }, { TabIcon(graph, tab) }, label = { Text(tab.name, style = Type.Chip) }, colors = colors)
+        // nothing is downloaded to a TV
+        for (tab in TABS) if (tab.route != DownloadsRoute || !LocalMetrics.current.tv) NavigationRailItem(nav.isAt(tab), nav.opens(graph, tab), { TabIcon(graph, tab) }, Modifier.semantics { contentDescription = tab.name }, label = if (short) null else ({ Text(tab.name, style = Type.Chip) }), colors = colors)
         Spacer(Modifier.weight(1f))
         NavigationRailItem(false, { graph.navigator.open(AppSheet.Together) }, { Icon(Icons.Users, "Watch together") }, colors = colors)
-        NavigationRailItem(false, { graph.navigator.open(AppSheet.Accounts) }, { app.manubrium.android.ui.components.Avatar(graph, graph.accounts.active.collectAsStateWithLifecycle().value, 32.dp) }, colors = colors)
+        if (!short) NavigationRailItem(false, { graph.navigator.to(SettingsRoute) }, { Icon(Icons.Settings, "Settings") }, colors = colors)
+        NavigationRailItem(false, { graph.navigator.open(AppSheet.Accounts) }, { app.manubrium.android.ui.components.Avatar(graph, graph.accounts.active.collectAsStateWithLifecycle().value, 32.dp) }, Modifier.semantics { contentDescription = "Accounts and settings" }, colors = colors)
     }
 }
