@@ -174,6 +174,10 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
         rule.onNodeWithText("720p").performClick()
         rule.onNodeWithText("Download · about", substring = true).performClick()
         rule.waitUntil(5000) { server.asked.count { it == "ADD" } == 1 }
+        waitFor("Added to your downloads.")
+        // with large text this message lies over the button
+        rule.mainClock.advanceTimeBy(6000)
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("Added to your downloads.").fetchSemanticsNodes().isEmpty() }
         graph.navigator.to(DetailsRoute("m2"))
         waitFor("Direct Play")
         rule.onNodeWithContentDescription("43%").performScrollTo().performClick()
