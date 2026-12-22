@@ -4,6 +4,11 @@ A native Jellyfin client for phones, tablets and Android TV: the companion to
 [Manubrium for desktop](https://github.com/MysticManVP/manubrium). Kotlin, Jetpack Compose and Media3.
 Needs Android 8 or newer and Jellyfin server 10.9 or newer.
 
+## Install
+
+Get the APK from [Releases](https://github.com/MysticManVP/manubrium-android/releases/latest), open it on your phone and allow the install.
+The app tells you in Settings when there is a newer version.
+
 ## Build
 
 Needs JDK 17 or newer and the Android SDK (platform 37.2, build tools 37.0.0). Put the SDK's path in `local.properties`:
@@ -20,7 +25,8 @@ sdk.dir=/path/to/Android/sdk
 
 In a synced folder (OneDrive, Dropbox), send build output elsewhere with `manubrium.buildDir=C:/some/folder` in `local.properties`.
 
-For a release, make a key once with `keytool`, keep it safe, and describe it in `keystore.properties`
+For a release, make a key once with `keytool`, keep it safe, and describe it in `keystore.properties`, or in a file
+elsewhere that `manubrium.signing=` in `local.properties` points to
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without one, the release is signed with the debug key, for trying out only. Neither file is ever committed. Android only
 installs an update signed with the same key.
 

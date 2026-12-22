@@ -14,8 +14,9 @@ fun properties(name: String) = Properties().apply {
 // A checkout inside a synced folder (OneDrive) can keep build output elsewhere: manubrium.buildDir in local.properties
 properties("local.properties").getProperty("manubrium.buildDir")?.let { layout.buildDirectory.set(file(it)) }
 
-// Release signing: keystore.properties (never committed) with storeFile, storePassword, keyAlias, keyPassword
-val signing = properties("keystore.properties")
+// Release signing: a file (never committed) with storeFile, storePassword, keyAlias, keyPassword.
+// It is keystore.properties here, or wherever manubrium.signing in local.properties says.
+val signing = properties(properties("local.properties").getProperty("manubrium.signing") ?: "keystore.properties")
 
 android {
     namespace = "app.manubrium.android"
