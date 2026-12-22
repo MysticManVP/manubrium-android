@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.SystemClock
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -446,6 +447,7 @@ class PlaybackEngine(private val graph: Graph) : Playback, Player.Listener {
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        Log.w("Manubrium", "Playback error ${error.errorCodeName}", error)
         val play = state.value.play ?: return
         val connection = error.errorCode in listOf(
             PlaybackException.ERROR_CODE_IO_UNSPECIFIED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,

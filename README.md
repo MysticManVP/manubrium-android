@@ -15,13 +15,13 @@ sdk.dir=/path/to/Android/sdk
 ```
 ./gradlew :app:assembleDebug        # app-debug.apk
 ./gradlew :app:testDebugUnitTest    # unit tests
-./gradlew :app:assembleRelease      # needs a signing key, see below
+./gradlew :app:assembleRelease      # optimized; see signing below
 ```
 
 In a synced folder (OneDrive, Dropbox), send build output elsewhere with `manubrium.buildDir=C:/some/folder` in `local.properties`.
 
 For a release, make a key once with `keytool`, keep it safe, and describe it in `keystore.properties`
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Neither file is ever committed. Android only
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without one, the release is signed with the debug key, for trying out only. Neither file is ever committed. Android only
 installs an update signed with the same key.
 
 ## How it plays

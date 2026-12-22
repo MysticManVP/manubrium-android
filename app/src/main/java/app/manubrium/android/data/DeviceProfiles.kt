@@ -210,8 +210,8 @@ internal fun buildProfile(hw: Hardware, settings: Settings, burnImages: Boolean)
     )
     val channels = if (hw.stereo) "2" else "8"
     val transcoding = listOf(
-        Transcoding("mp4", "Video", list("h264" to true, "hevc" to hevc, "av1" to av1).joinToString(","), (listOf("aac", "mp3", "flac", "opus", "alac") + lossy).joinToString(","), "hls", maxAudioChannels = channels),
-        Transcoding("ts", "Video", "h264", (listOf("aac", "mp3") + lossy - "dts").joinToString(","), "hls", maxAudioChannels = channels),
+        // Not fMP4: the server's first piece of converted sound can start just below zero, which Media3 refuses to read.
+        Transcoding("ts", "Video", list("h264" to true, "hevc" to hevc).joinToString(","), (listOf("aac", "mp3") + lossy - "dts").joinToString(","), "hls", maxAudioChannels = channels),
         Transcoding("mp3", "Audio", "", "mp3", "http"),
     )
     val pictures = listOf("pgssub", "dvdsub", "dvbsub")

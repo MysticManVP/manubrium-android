@@ -10,6 +10,8 @@ import app.manubrium.android.core.TICKS_PER_MS
 import app.manubrium.android.core.Together
 import app.manubrium.android.core.quietly
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
@@ -413,13 +415,15 @@ class SyncPlay(private val graph: Graph) : Together {
 
     override suspend fun leave() {
         quietly { post("Leave") }
-        reset()
+        withContext(Dispatchers.Main.immediate) { reset() }
     }
 
     override suspend fun rejoin() {
         post("SetIgnoreWait", buildJsonObject { put("IgnoreWait", false) })
-        state.value = state.value.copy(away = false)
-        open()
+        withContext(Dispatchers.Main.immediate) {
+            state.value = state.value.copy(away = false)
+            open()
+        }
     }
 
     // ---------- what the player and Play buttons call while in a group ----------

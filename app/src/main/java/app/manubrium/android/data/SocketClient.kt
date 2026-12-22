@@ -2,6 +2,7 @@ package app.manubrium.android.data
 
 import android.net.ConnectivityManager
 import android.net.Network
+import android.util.Log
 import app.manubrium.android.core.Account
 import app.manubrium.android.core.Graph
 import app.manubrium.android.core.LiveSocket
@@ -137,7 +138,10 @@ class SocketClient(private val graph: Graph) : LiveSocket {
                 lost(webSocket)
             }
 
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = lost(webSocket)
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                Log.w("Manubrium", "Live connection lost: ${t.javaClass.simpleName} ${response?.code ?: ""}")
+                lost(webSocket)
+            }
 
             private fun lost(ws: WebSocket) = here(ws) {
                 socket = null

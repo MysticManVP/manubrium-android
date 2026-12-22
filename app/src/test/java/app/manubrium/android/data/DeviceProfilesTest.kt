@@ -48,7 +48,7 @@ class DeviceProfilesTest {
         assertEquals("h264", mkv.videoCodec)
         assertTrue("truehd" in mkv.audioCodec!!)
         assertFalse(p.directPlayProfiles.any { it.type == "Video" && it.videoCodec.isNullOrEmpty() })
-        assertTrue(p.transcodingProfiles.any { it.container == "ts" })
+        assertEquals(listOf("ts"), p.transcodingProfiles.filter { it.type == "Video" }.map { it.container })
         val quiet = buildProfile(Fake(mapOf(h264), soft = false), Settings(), false).directPlayProfiles.first { it.container == "mkv" }
         assertFalse("dts" in quiet.audioCodec!!)
     }

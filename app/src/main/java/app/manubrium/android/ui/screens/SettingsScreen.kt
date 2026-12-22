@@ -116,6 +116,7 @@ fun SettingsScreen(graph: Graph) {
             Switch("Skip credits automatically", s.autoSkipOutro, "Goes to the next episode when the credits start.") { set { copy(autoSkipOutro = it) } }
         })
         if (!m.tv) add(Group("Player") {
+            if (m.compact || m.short) Switch("Turn videos sideways", s.landscapePlayer) { set { copy(landscapePlayer = it) } }
             Switch("Swipe for brightness and volume", s.swipeControls, "Up and down on the left for brightness, on the right for volume.") { set { copy(swipeControls = it) } }
             Switch("Hold for 2× speed", s.holdForSpeed) { set { copy(holdForSpeed = it) } }
             Switch("Pinch to fill the screen", s.pinchToFill) { set { copy(pinchToFill = it) } }
