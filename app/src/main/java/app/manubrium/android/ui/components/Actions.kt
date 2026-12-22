@@ -143,20 +143,15 @@ fun Graph.download(ids: List<String>, quality: DownloadQuality? = null) = scope.
     }
 }
 
-/** Downloads titles, after asking once to show how far along they are in a notification. */
+/** Downloads titles, and asks to show how far along they are in a notification. */
 @Composable
-fun rememberDownloader(graph: Graph): (List<String>) -> Unit {
+fun rememberDownloader(graph: Graph): (List<String>, DownloadQuality?) -> Unit {
     val context = LocalContext.current
-    val waiting = remember { mutableListOf<String>() }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        graph.download(waiting.toList())
-        waiting.clear()
-    }
-    return { ids ->
-        if (notificationsAllowed(context)) graph.download(ids) else {
-            waiting += ids
-            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    return { ids, quality ->
+        // doesn't wait for the answer: the sheet that asked may be gone by then
+        graph.download(ids, quality)
+        if (!notificationsAllowed(context)) ask.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 }
 
