@@ -1,0 +1,184 @@
+package app.manubrium.android.ui
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ApplicationProvider
+import app.manubrium.android.core.Graph
+import app.manubrium.android.ui.nav.*
+import android.content.pm.PackageManager
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.pressKey
+import org.junit.After
+import org.junit.Before
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
+import java.io.File
+
+/** Opens the real screens on canned data. Set the "shots" environment variable to a folder to keep pictures of them. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+abstract class ScreensTest(private val size: String, private val font: Float = 1f) {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+    private val server = FakeServer()
+    protected lateinit var graph: Graph
+
+    protected fun open(signedIn: Boolean = true, route: Any? = null, tab: Boolean = false) {
+        graph = testGraph(ApplicationProvider.getApplicationContext(), server, signedIn)
+        graph.settings.update { it.copy(reduceMotion = true) } // endless animations never come to rest
+        val showing = mutableStateOf(false)
+        rule.setContent { CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, font)) { AppRoot(graph, false, showing) } }
+        if (route != null) if (tab) graph.navigator.tab(route) else graph.navigator.to(route)
+    }
+
+    protected fun waitFor(text: String) = rule.waitUntil(15_000) { rule.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    protected fun shoot(name: String) {
+        val folder = System.getenv("shots") ?: return
+        repeat(8) { // pictures arrive on their own threads
+            Thread.sleep(120)
+            rule.mainClock.advanceTimeBy(100)
+            rule.waitForIdle()
+        }
+        rule.runOnUiThread {
+            val view = rule.activity.window.decorView
+            val picture = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+            view.draw(Canvas(picture))
+            ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView?.draw(Canvas(picture))
+            File(folder, "$name-$size.png").outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
+
+    @After fun close() = server.web.close()
+
+    @Test fun home() {
+        open()
+        waitFor("Continue watching")
+        waitFor("More info")
+        shoot("home")
+        rule.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = 0f) }
+        shoot("home-rows")
+        graph.navigator.open(AppSheet.Accounts)
+        waitFor("Sign out of Robin")
+        shoot("accounts")
+    }
+
+    @Test fun movie() {
+        open(route = DetailsRoute("m2"))
+        waitFor("Resume 43%")
+        waitFor("Direct Play")
+        waitFor("Dolby Vision")
+        shoot("movie")
+        rule.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = 0f) }
+        shoot("movie-below")
+        graph.navigator.menuFor(graph.cache.peek<app.manubrium.android.core.Item>("item:m2")!!, inContinueWatching = true)
+        waitFor("Remove from this row")
+        shoot("menu")
+    }
+
+    @Test fun series() {
+        open(route = DetailsRoute("s0"))
+        waitFor("S1:E3")
+        shoot("series")
+        rule.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = 0f) }
+        waitFor("Low Tide")
+        shoot("series-below")
+    }
+
+    @Test fun library() {
+        open(route = LibraryRoute(), tab = true)
+        waitFor("1,204 items")
+        shoot("library")
+        rule.onNodeWithText("Filters").performScrollTo().performClick()
+        waitFor("Mystery")
+        shoot("library-filters")
+        rule.onAllNodesWithText("Mystery")[0].performClick()
+        rule.waitUntil(5000) { server.asked.any { "genres=Mystery" in it } }
+    }
+
+    @Test fun settings() {
+        open(route = SettingsRoute)
+        waitFor("Subtitle style")
+        assertTrue("a failed check hides the group", rule.onAllNodesWithText("Updates").fetchSemanticsNodes().isEmpty())
+        shoot("settings")
+    }
+
+    @Test fun signIn() {
+        open(signedIn = false)
+        waitFor("Living room")
+        shoot("signin")
+    }
+
+    @Test fun search() {
+        open(route = SearchRoute, tab = true)
+        waitFor("Search movies")
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("moon")
+        rule.mainClock.advanceTimeBy(400)
+        waitFor("Movies")
+        shoot("search")
+    }
+
+    @Test fun others() {
+        open(route = StatsRoute)
+        waitFor("Hours per day")
+        shoot("stats")
+        graph.navigator.tab(DownloadsRoute)
+        waitFor("Ready to watch")
+        shoot("downloads")
+        rule.onNodeWithContentDescription("Delete the download of Winterlight").performClick()
+        waitFor("Delete?")
+    }
+}
+
+@Config(sdk = [36], qualifiers = "w360dp-h760dp-xhdpi", application = Application::class)
+class PhoneScreensTest : ScreensTest("phone")
+
+@Config(sdk = [36], qualifiers = "w1280dp-h800dp-mdpi", application = Application::class)
+class TabletScreensTest : ScreensTest("tablet")
+
+@Config(sdk = [36], qualifiers = "w360dp-h760dp-xhdpi", application = Application::class)
+class LargeTextScreensTest : ScreensTest("large", 2f)
+
+@Config(sdk = [36], qualifiers = "w960dp-h540dp-xhdpi", application = Application::class)
+class TvScreensTest : ScreensTest("tv") {
+    @Before fun tv() = shadowOf(ApplicationProvider.getApplicationContext<Application>().packageManager).setSystemFeature(PackageManager.FEATURE_LEANBACK, true)
+
+    /** A remote can press Play right away, and move on from there. */
+    @Test fun remote() {
+        open(route = DetailsRoute("m2"))
+        waitFor("Direct Play")
+        rule.waitUntil(5000) { rule.onAllNodes(isFocused()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onNode(isFocused()).assert(hasText("Resume 43%"))
+        rule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionRight) }
+        rule.onNode(isFocused()).assert(hasText("From start"))
+        shoot("focus")
+    }
+}
