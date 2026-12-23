@@ -7,4 +7,11 @@
             <certificates src="user" />
         </trust-anchors>
     </base-config>
+    <!-- The update check always goes to the real GitHub. -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
 </network-security-config>

@@ -16,7 +16,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.core.content.edit
 import androidx.lifecycle.lifecycleScope
 import app.manubrium.android.core.PlayRequest
+import app.manubrium.android.ui.AppLock
 import app.manubrium.android.ui.AppRoot
+import app.manubrium.android.ui.canLock
 import app.manubrium.android.ui.nav.DetailsRoute
 import app.manubrium.android.ui.nav.DownloadsRoute
 import app.manubrium.android.ui.nav.SearchRoute
@@ -33,9 +35,15 @@ class MainActivity : AppCompatActivity() {
     /** Set by the player screen while it is showing. */
     val playerShowing = mutableStateOf(false)
 
+    lateinit var lock: AppLock
+        private set
+
+    private val lockable get() = graph.settings.now.appLock && canLock(this)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        lock = AppLock(lockable)
         setContent { AppRoot(graph, inPictureInPicture.value, playerShowing) }
         if (savedInstanceState == null) open(intent)
         lifecycleScope.launch { askForNotifications() }
@@ -70,7 +78,11 @@ class MainActivity : AppCompatActivity() {
             Intent.ACTION_VIEW -> {
                 val id = intent.data?.lastPathSegment?.takeIf { Regex("[\\w-]{1,64}").matches(it) } ?: return
                 if (graph.accounts.active.value == null) return
-                if (intent.data?.host == "play") graph.play(PlayRequest(id, intent.data?.getQueryParameter("t")?.toLongOrNull()?.coerceAtLeast(0) ?: 0)) else graph.navigator.to(DetailsRoute(id))
+                if (intent.data?.host == "play") {
+                    val request = PlayRequest(id, intent.data?.getQueryParameter("t")?.toLongOrNull()?.coerceAtLeast(0) ?: 0)
+                    lock.returned(lockable) // a link can arrive before the app counts as reopened
+                    lock.whenUnlocked { graph.play(request) } // nothing is heard or shown in notifications while locked
+                } else graph.navigator.to(DetailsRoute(id))
             }
         }
     }

@@ -19,7 +19,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -32,6 +31,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.manubrium.android.MainActivity
 import app.manubrium.android.core.Graph
 import app.manubrium.android.ui.components.AppButton
 import app.manubrium.android.ui.components.BrandMark
@@ -48,25 +48,51 @@ private const val GRACE_MS = 30_000L
 /** Whether this device has a fingerprint, face or screen lock to unlock with. */
 fun canLock(context: Context) = BiometricManager.from(context).canAuthenticate(UNLOCK) == BiometricManager.BIOMETRIC_SUCCESS
 
+/** Whether the app is locked now, and what to start once it is unlocked. Not saved anywhere: a restarted app is a locked one. */
+class AppLock(startLocked: Boolean, private val clock: () -> Long = SystemClock::elapsedRealtime) {
+    var locked by mutableStateOf(startLocked)
+        private set
+    private var leftAt = 0L
+    private var waiting: (() -> Unit)? = null
+
+    fun left() {
+        leftAt = clock()
+    }
+
+    /** Back in the app. [lockable]: the app lock is on and this device can unlock it. */
+    fun returned(lockable: Boolean) {
+        if (lockable && leftAt > 0 && clock() - leftAt > GRACE_MS) locked = true
+        leftAt = 0
+    }
+
+    /** Runs [action] now, or after unlocking. Only the latest one is kept. */
+    fun whenUnlocked(action: () -> Unit) {
+        if (locked) waiting = action else action()
+    }
+
+    fun unlock() {
+        locked = false
+        waiting.also { waiting = null }?.invoke()
+    }
+}
+
 /** Hides the app until unlocked, when the app lock is on. */
 @Composable
 fun LockGate(graph: Graph, content: @Composable () -> Unit) {
     val activity = LocalActivity.current
     val settings by graph.settings.flow.collectAsStateWithLifecycle()
     val on = settings.appLock
-    // not saved anywhere: a restarted app is a locked one
-    var locked by remember { mutableStateOf(on && activity != null && canLock(activity)) }
-    var leftAt by remember { mutableLongStateOf(0L) }
+    val lock = remember { (activity as? MainActivity)?.lock ?: AppLock(on && activity != null && canLock(activity)) }
     val holder = rememberSaveableStateHolder()
 
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { leftAt = SystemClock.elapsedRealtime() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { lock.left() }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
-        if (on && leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > GRACE_MS && activity != null && canLock(activity)) locked = true
+        lock.returned(on && activity != null && canLock(activity))
     }
     LaunchedEffect(on) { activity?.hideInRecents(on) }
 
-    if (locked && on) {
-        val ask = { (activity as? FragmentActivity)?.let { prompt(it) { locked = false } } }
+    if (lock.locked && on) {
+        val ask = { (activity as? FragmentActivity)?.let { prompt(it) { lock.unlock() } } }
         var asked by remember { mutableStateOf(false) }
         LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
             // by itself only once: cancelling the PIN screen resumes the app too

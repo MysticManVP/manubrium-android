@@ -49,8 +49,9 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // without a key of your own, signed for trying out only
-            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
+            // Without a key of your own the APK stays unsigned, so it can't be published by mistake.
+            // To try one out on your own device: -Ptryout signs it with the debug key.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug").takeIf { project.hasProperty("tryout") }
         }
     }
 

@@ -27,7 +27,7 @@ In a synced folder (OneDrive, Dropbox), send build output elsewhere with `manubr
 
 For a release, make a key once with `keytool`, keep it safe, and describe it in `keystore.properties`, or in a file
 elsewhere that `manubrium.signing=` in `local.properties` points to
-(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without one, the release is signed with the debug key, for trying out only. Neither file is ever committed. Android only
+(`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without one, the release is left unsigned; add `-Ptryout` to sign it with the debug key, for trying it out on your own device only. Neither file is ever committed. Android only
 installs an update signed with the same key.
 
 ## How it plays
