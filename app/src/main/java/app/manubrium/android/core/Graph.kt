@@ -8,6 +8,7 @@ import app.manubrium.android.data.DeviceProfiles
 import app.manubrium.android.data.DownloadStore
 import app.manubrium.android.data.LanDiscovery
 import app.manubrium.android.data.PlayNegotiator
+import app.manubrium.android.data.PluginRequests
 import app.manubrium.android.data.QueueStore
 import app.manubrium.android.data.RemoteControlStore
 import app.manubrium.android.data.RemoteReceiver
@@ -65,6 +66,7 @@ class Graph(val app: Application) {
     val casting: Casting by lazy { CastManager(this) }
     val downloads: Downloads by lazy { DownloadStore(this) }
     val discovery: Discovery by lazy { LanDiscovery(app) }
+    val requests: Requests by lazy { PluginRequests(this) }
     val updates: Updates by lazy { UpdateChecker(this) }
 
     fun start() {
@@ -78,6 +80,7 @@ class Graph(val app: Application) {
         remoteTarget.start()
         changes.start()
         downloads.start()
+        requests.start()
         socket.start()
         PlatformHooks.start(this)
     }

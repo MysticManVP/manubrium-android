@@ -35,6 +35,23 @@ class FakeServer : Dispatcher() {
     /** Converted episodes of the show s0 to have on the device, by id. */
     var extraDownloads = emptyList<Pair<String, DownloadStatus>>()
 
+    /** Answers of the requests plugin, by path; not installed while empty. */
+    val requests = java.util.concurrent.ConcurrentHashMap<String, Pair<Int, String>>()
+    val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+    /** Installs the plugin: titles 1 to 40 over two pages, of which every other is a show with three seasons. */
+    fun installRequests() {
+        val states = listOf("none", "none", "available", "partial", "requested", "processing", "blocked")
+        fun title(i: Int) = """{"Id":$i,"Type":"${if (i % 2 == 0) "tv" else "movie"}","Name":"${names[i % names.size]}","Year":"${1990 + i % 35}","Overview":"A lighthouse keeper finds a radio that only picks up tomorrow's weather.","Poster":null,"State":"${states[(i - 1) % 7]}"}"""
+        requests["/Status"] = 200 to """{"Movies":true,"Shows":true}"""
+        requests["/Trending?page=1"] = 200 to """{"Page":1,"TotalPages":2,"Results":${(1..20).map(::title)}}"""
+        requests["/Trending?page=2"] = 200 to """{"Page":2,"TotalPages":2,"Results":${(20..40).map(::title)}}""" // 20 slid onto the next page
+        requests["/Search?query=moon&page=1"] = 200 to """{"Page":1,"TotalPages":1,"Results":[${title(2)}]}"""
+        requests["/Search?query=zzz&page=1"] = 200 to """{"Page":1,"TotalPages":1,"Results":[]}"""
+        requests["/Shows/2/Seasons"] = 200 to """[{"Number":1,"Name":"Season 1","Episodes":8,"State":"available"},{"Number":2,"Name":"Season 2","Episodes":10,"State":"none"},{"Number":3,"Name":"Season 3","Episodes":1,"State":"none"}]"""
+        requests[""] = 200 to """{"Approved":false}"""
+    }
+
     private val names = listOf("The Quiet Harbor", "Northern Line", "Paper Moons", "Salt and Signal", "Glasshouse", "A Longer Way Home Than Expected", "Ember", "Low Tide", "The Cartographer", "Winterlight", "Second Orbit", "Hollow Creek")
     private fun data(i: Int) = when (i % 4) {
         1 -> """"UserData":{"Played":true,"PlaybackPositionTicks":0}"""
@@ -80,6 +97,11 @@ class FakeServer : Dispatcher() {
     override fun dispatch(request: RecordedRequest): MockResponse {
         val path = request.url.encodedPath
         asked += "${request.method} ${request.url.encodedPath}?${request.url.query.orEmpty()}"
+        if (path.startsWith("/Manubrium/Requests")) {
+            if (request.method == "POST") bodies += request.body?.utf8().orEmpty()
+            val (code, text) = requests[(path + request.url.query?.let { "?$it" }.orEmpty()).removePrefix("/Manubrium/Requests")] ?: (404 to "")
+            return MockResponse.Builder().code(code).body(text).build()
+        }
         if ("/Images/" in path) {
             // logos are left out, so titles show in words
             val wide = path.endsWith("Backdrop") || path.contains("/Items/e")

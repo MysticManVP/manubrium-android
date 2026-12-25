@@ -292,12 +292,12 @@ private fun ColumnScope.Versions(graph: Graph, title: String, items: List<Item>,
 
 /** The part that scrolls when there isn't room, above a button that stays. */
 @Composable
-private fun ColumnScope.Body(scroll: ScrollState, content: @Composable ColumnScope.() -> Unit) =
+internal fun ColumnScope.Body(scroll: ScrollState, content: @Composable ColumnScope.() -> Unit) =
     Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(scroll), content = content)
 
 @Composable
-private fun Footer(text: String, enabled: Boolean, onClick: () -> Unit) = AppButton(
-    text, onClick, Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+internal fun Footer(text: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) = AppButton(
+    text, onClick, modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
     ButtonKind.Primary, enabled = enabled,
 )
 
@@ -350,7 +350,7 @@ private fun SkeletonRow() {
 }
 
 @Composable
-private fun CheckRow(text: String, line: String?, state: ToggleableState, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun CheckRow(text: String, line: String?, state: ToggleableState, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
         modifier.row().tap(enabled = enabled, role = Role.Checkbox, press = 1f, onClick = onClick).semantics { toggleableState = state }.inside(),
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,

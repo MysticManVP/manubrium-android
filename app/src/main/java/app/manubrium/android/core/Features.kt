@@ -387,3 +387,36 @@ interface Negotiator {
     /** Returns once the server knows where the last video was left (3 s at most). */
     suspend fun settled()
 }
+
+// ---------- asking for new titles ----------
+
+/** A movie or show that may or may not be in the library. [type]: "movie" or "tv". [state]: "none", "requested", "processing", "partial", "available" or "blocked". */
+@Serializable
+data class NewTitle(val id: Int = 0, val type: String = "", val name: String = "", val year: String? = null, val overview: String? = null, val poster: String? = null, val state: String = "none") {
+    val key get() = type + id
+}
+
+@Serializable
+data class NewTitles(val page: Int = 1, val totalPages: Int = 1, val results: List<NewTitle> = emptyList())
+
+@Serializable
+data class NewSeason(val number: Int = 0, val name: String = "", val episodes: Int = 0, val state: String = "none")
+
+/** Asks for movies and shows through the server's Manubrium Requests plugin, which passes it on to Seerr. */
+interface Requests {
+    /** What this account may ask for. Nothing on servers without the plugin. */
+    data class Allowed(val movies: Boolean = false, val shows: Boolean = false) {
+        val any get() = movies || shows
+        val what get() = if (!shows) "movies" else if (!movies) "shows" else "movies or shows"
+    }
+
+    val allowed: StateFlow<Allowed>
+    fun start()
+
+    /** What is popular now, or what [query] finds when it isn't empty. */
+    suspend fun titles(query: String, page: Int): NewTitles
+    suspend fun seasons(show: Int): List<NewSeason>
+
+    /** True if it was approved right away. */
+    suspend fun ask(title: NewTitle, seasons: List<Int> = emptyList()): Boolean
+}

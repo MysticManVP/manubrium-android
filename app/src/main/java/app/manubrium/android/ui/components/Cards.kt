@@ -97,7 +97,7 @@ fun Modifier.flyingPoster(rowKey: String?, id: String): Modifier {
 private val ThumbShade = Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color(0x99000000))
 
 /** A fine light edge, so dark artwork doesn't melt into the background. */
-private fun Modifier.hairline(shape: Shape) = drawWithCache {
+internal fun Modifier.hairline(shape: Shape) = drawWithCache {
     val outline = shape.createOutline(size, layoutDirection, this)
     val line = Stroke(1.dp.toPx() * 2)
     onDrawWithContent {

@@ -8,15 +8,18 @@ import app.manubrium.android.core.Graph
 import app.manubrium.android.ui.components.*
 import app.manubrium.android.ui.nav.AppSheet
 import app.manubrium.android.ui.nav.PlaylistsRoute
+import app.manubrium.android.ui.nav.RequestsRoute
 import app.manubrium.android.ui.nav.SettingsRoute
 import app.manubrium.android.ui.nav.StatsRoute
 import app.manubrium.android.ui.theme.ErrorText
+import app.manubrium.android.ui.theme.LocalMetrics
 import kotlinx.coroutines.launch
 
 @Composable
 fun AccountsSheet(graph: Graph, onAddAccount: () -> Unit, onClose: () -> Unit) = BottomSheet(onClose, "Accounts") {
     val all by graph.accounts.all.collectAsStateWithLifecycle()
     val active by graph.accounts.active.collectAsStateWithLifecycle()
+    val can by graph.requests.allowed.collectAsStateWithLifecycle()
     fun then(action: () -> Unit) = { onClose(); action() }
     for (a in all) SheetRow(
         a.userName, then { if (a.key != active?.key) graph.switchAccount(a.key) },
@@ -24,6 +27,9 @@ fun AccountsSheet(graph: Graph, onAddAccount: () -> Unit, onClose: () -> Unit) =
     )
     SheetRow("Add account", then(onAddAccount), icon = Icons.Plus)
     SheetDivider()
+    // a phone held sideways has no room for the Add tab
+    val m = LocalMetrics.current
+    if (can.any && m.short && !m.compact) SheetRow("Add ${can.what}", then { graph.navigator.tab(RequestsRoute()) }, icon = Icons.Plus)
     SheetRow("Playlists", then { graph.navigator.to(PlaylistsRoute) }, icon = Icons.Playlist)
     SheetRow("Watch stats", then { graph.navigator.to(StatsRoute) }, icon = Icons.Chart)
     SheetRow("Remote control", then { graph.navigator.open(AppSheet.Devices) }, icon = Icons.Devices)

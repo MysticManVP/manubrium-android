@@ -23,6 +23,9 @@ import kotlinx.serialization.Serializable
 @Serializable data class PlaylistRoute(val id: String)
 @Serializable data object PlaylistsRoute
 
+/** Asking for titles that aren't here yet, starting with a search for [term]. */
+@Serializable data class RequestsRoute(val term: String = "")
+
 /** Sheets that can be opened from anywhere. */
 enum class AppSheet { Accounts, Together, Devices }
 

@@ -98,8 +98,18 @@ private val TABS = listOf(
     Tab("Home", Icons.Home, HomeRoute),
     Tab("Library", Icons.Library, LibraryRoute()),
     Tab("Search", Icons.Search, SearchRoute),
+    Tab("Add", Icons.Plus, RequestsRoute()),
     Tab("Downloads", Icons.Download, DownloadsRoute),
 )
+
+/** Add is only there for people who may request something, and nothing is downloaded to a TV. */
+@Composable
+private fun tabs(graph: Graph): List<Tab> {
+    val can by graph.requests.allowed.collectAsStateWithLifecycle()
+    val m = LocalMetrics.current
+    // the rail of a phone on its side has no room for a fifth; there it is in the accounts menu
+    return TABS.filter { if (it.route is RequestsRoute) can.any && !(m.short && !m.compact) else it.route != DownloadsRoute || !m.tv }
+}
 
 @Composable
 fun AppRoot(graph: Graph, inPictureInPicture: Boolean, playerShowing: MutableState<Boolean>) {
@@ -174,7 +184,7 @@ private fun SignedIn(graph: Graph, inPictureInPicture: Boolean, playerShowing: M
                 Column {
                     Box(Modifier.weight(1f)) { Screens(graph, nav) }
                     StatusBars(graph)
-                    BarText { BottomBar(graph, nav) }
+                    BarText(if (tabs(graph).size > 4) 1.15f else 1.3f) { BottomBar(graph, nav) }
                 }
             } else {
                 Row {
@@ -219,6 +229,7 @@ private fun Screens(graph: Graph, nav: NavHostController) {
                 composable<RemoteRoute> { Place { RemoteScreen(graph) } }
                 composable<DetailsRoute> { e -> Place { e.toRoute<DetailsRoute>().let { DetailsScreen(graph, it.id, it.seasonId, it.rowKey) } } }
                 composable<PersonRoute> { e -> Place { PersonScreen(graph, e.toRoute<PersonRoute>().id) } }
+                composable<RequestsRoute> { e -> Place { RequestsScreen(graph, e.toRoute<RequestsRoute>().term) } }
                 composable<PlaylistsRoute> { Place { PlaylistsScreen(graph) } }
                 composable<PlaylistRoute> { e -> Place { PlaylistScreen(graph, e.toRoute<PlaylistRoute>().id) } }
             }
@@ -251,9 +262,9 @@ private fun NavHostController.opens(graph: Graph, tab: Tab): () -> Unit {
 
 /** The names in the bars have no room to grow beyond this; the icons say the same. */
 @Composable
-private fun BarText(content: @Composable () -> Unit) {
+private fun BarText(most: Float = 1.3f, content: @Composable () -> Unit) {
     val density = LocalDensity.current
-    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(1.3f)), content = content)
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(most)), content = content)
 }
 
 /** The tab being used, also while on a page opened from it. */
@@ -271,7 +282,7 @@ private fun BottomBar(graph: Graph, nav: NavHostController) {
     Column(Modifier.fillMaxWidth().background(Bg2)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Border))
         Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 6.dp, bottom = 4.dp).selectableGroup()) {
-            for (tab in TABS) {
+            for (tab in tabs(graph)) {
                 val on = tab === current
                 val color by animateColorAsState(if (on) TextMain else Muted, tween(200), label = "tab")
                 val pill by animateFloatAsState(if (on) 1f else 0f, tween(if (LocalReducedMotion.current) 0 else 250, easing = Ease), label = "pill")
@@ -301,8 +312,7 @@ private fun SideRail(graph: Graph, nav: NavHostController) {
     val short = LocalMetrics.current.short
     NavigationRail(containerColor = Bg2, header = if (short) null else ({ app.manubrium.android.ui.components.BrandMark(Modifier.padding(top = 8.dp).size(32.dp)) })) {
         Spacer(Modifier.weight(1f))
-        // nothing is downloaded to a TV
-        for (tab in TABS) if (tab.route != DownloadsRoute || !LocalMetrics.current.tv) NavigationRailItem(nav.isAt(tab), nav.opens(graph, tab), { TabIcon(graph, tab) }, Modifier.semantics { contentDescription = tab.name }, label = if (short) null else ({ Text(tab.name, style = Type.Chip) }), colors = colors)
+        for (tab in tabs(graph)) NavigationRailItem(nav.isAt(tab), nav.opens(graph, tab), { TabIcon(graph, tab) }, Modifier.semantics { contentDescription = tab.name }, label = if (short) null else ({ Text(tab.name, style = Type.Chip) }), colors = colors)
         Spacer(Modifier.weight(1f))
         NavigationRailItem(false, { graph.navigator.open(AppSheet.Together) }, { Icon(Icons.Users, "Watch together") }, colors = colors)
         if (!short) NavigationRailItem(false, { graph.navigator.to(SettingsRoute) }, { Icon(Icons.Settings, "Settings") }, colors = colors)

@@ -6,10 +6,12 @@ import android.content.Intent
 import android.speech.RecognizerIntent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -40,8 +42,10 @@ import androidx.core.content.edit
 import app.manubrium.android.core.Graph
 import app.manubrium.android.core.Item
 import app.manubrium.android.ui.components.*
+import app.manubrium.android.ui.nav.RequestsRoute
 import app.manubrium.android.ui.nav.SearchRoute
 import app.manubrium.android.ui.theme.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -79,6 +83,7 @@ fun SearchScreen(graph: Graph) {
     var attempt by remember { mutableIntStateOf(0) }
     val list = rememberLazyListState()
     val focus = remember { FocusRequester() }
+    val can by graph.requests.allowed.collectAsStateWithLifecycle()
     var visited by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -163,6 +168,11 @@ fun SearchScreen(graph: Graph) {
                             item(title) { RowTitle(title, Modifier.padding(horizontal = m.side).padding(bottom = 12.dp)) }
                             gridOf(graph, some, if (thumbs) thumbColumns else columns, m, "search:$type", thumbs)
                         }
+                    }
+                }
+                if (can.any && now?.items != null) item("ask") {
+                    Box(Modifier.fillMaxWidth().padding(horizontal = m.side, vertical = 8.dp), Alignment.Center) {
+                        AppButton("Not here? Ask for it", { graph.navigator.to(RequestsRoute(now.term)) }, icon = Icons.Plus, small = true)
                     }
                 }
             }

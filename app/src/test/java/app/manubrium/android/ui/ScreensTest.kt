@@ -9,12 +9,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -233,6 +236,72 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
         rule.mainClock.advanceTimeBy(400)
         waitFor("Movies")
         shoot("search")
+    }
+
+    private fun allow() {
+        server.installRequests()
+        kotlinx.coroutines.runBlocking { (graph.requests as app.manubrium.android.data.PluginRequests).check() }
+    }
+
+    /** No way in without the plugin; with it, from Home to a season that was asked for. */
+    @Test fun requests() {
+        open()
+        waitFor("Continue watching")
+        assertTrue(rule.onAllNodesWithText("Add").fetchSemanticsNodes().isEmpty())
+        allow()
+        waitFor("Add")
+        shoot("home-add")
+        rule.onNodeWithText("Add").performClick()
+        waitFor("Popular right now")
+        shoot("requests")
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("moon")
+        rule.mainClock.advanceTimeBy(400)
+        waitFor("Results")
+        rule.onNodeWithContentDescription("Paper Moons, Show, 1992").performClick()
+        waitFor("Season 2")
+        shoot("requests-show")
+        rule.onNodeWithText("Request").assert(androidx.compose.ui.test.isNotEnabled())
+        rule.onNodeWithText("Season 1").assert(androidx.compose.ui.test.isNotEnabled())
+        rule.onNodeWithText("All seasons").performScrollTo().performClick()
+        rule.onNodeWithText("Request 2 seasons").performClick()
+        waitFor("Paper Moons was requested. It's waiting for approval.")
+        org.junit.Assert.assertEquals(listOf("""{"Type":"tv","Id":2,"Seasons":[2,3]}"""), server.bodies.toList())
+        rule.waitUntil(5000) { has("Paper Moons, Show, 1992, Requested") }
+        shoot("requests-done")
+    }
+
+    /** The next page comes by itself, without repeats. A refusal is said in the sheet, which stays. */
+    @Test fun requestsPagesAndRefusal() {
+        open()
+        allow()
+        server.requests[""] = 403 to "You have reached your request limit. Try again later."
+        graph.navigator.to(RequestsRoute())
+        waitFor("Popular right now")
+        rule.onNodeWithContentDescription("Northern Line, Movie, 1991").performClick()
+        waitFor("lighthouse")
+        shoot("requests-movie")
+        rule.onNodeWithText("Request").performClick()
+        waitFor("You have reached your request limit.")
+        shoot("requests-refused")
+        rule.runOnUiThread { @Suppress("DEPRECATION") ShadowDialog.getLatestDialog().onBackPressed() }
+        rule.waitUntil(5000) { rule.onAllNodesWithText("You have reached", substring = true).fetchSemanticsNodes().isEmpty() }
+        rule.onNode(hasScrollToIndexAction()).performScrollToIndex(20)
+        settle { server.asked.any { "Trending?page=2" in it } }
+        settle { runCatching { rule.onNode(hasScrollToIndexAction()).performScrollToIndex(40) }.isSuccess }
+    }
+
+    /** What the library doesn't have can be asked for with the same words. */
+    @Test fun requestsFromSearch() {
+        open(route = SearchRoute, tab = true)
+        allow()
+        waitFor("Search movies")
+        rule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("zzz")
+        rule.mainClock.advanceTimeBy(400)
+        waitFor("Movies")
+        rule.onAllNodes(hasScrollToIndexAction())[0].performScrollToNode(hasText("Not here? Ask for it"))
+        shoot("search-ask")
+        rule.onNodeWithText("Not here? Ask for it").performClick()
+        waitFor("No results for “zzz”.")
     }
 
     @Test fun others() {

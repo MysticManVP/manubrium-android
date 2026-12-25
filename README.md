@@ -47,6 +47,13 @@ downloaded by season, with or without what you have watched. A smaller version c
 are joined into one `.ts` file, so it can be paused and goes on where it was. It keeps one sound track, and text
 subtitles as separate files. The server's own rules for downloading and converting always apply.
 
+## Asking for movies and shows
+
+On servers with the [Manubrium Requests](https://github.com/MysticManVP/jellyfin-plugin-manubrium-requests) plugin,
+people who may request get an **Add** tab: popular titles, search and season picking. The app only talks to
+Jellyfin; the plugin passes requests on to Seerr, which stays off the internet. Posters there come from TMDB
+(`image.tmdb.org`), which sees your IP address.
+
 ## Where things are
 
 | | |

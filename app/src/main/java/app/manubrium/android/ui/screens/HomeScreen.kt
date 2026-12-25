@@ -194,7 +194,7 @@ private fun HomeBar(graph: Graph, solid: () -> Float) {
         Box(Modifier.fillMaxWidth().height(140.dp).graphicsLayer { alpha = 1 - solid() }.background(Brush.verticalGradient(listOf(Bg.copy(alpha = 0.7f), Color.Transparent))))
         Row(Modifier.fillMaxWidth().drawBehind { drawRect(Bg, alpha = 0.94f * solid()) }.statusBarsPadding().padding(start = 16.dp, end = 8.dp).height(56.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             BrandMark(Modifier.size(28.dp))
-            Text("Manubrium", Modifier.weight(1f), style = Type.Heading)
+            Text("Manubrium", Modifier.weight(1f), style = Type.Heading, maxLines = 1, overflow = TextOverflow.Ellipsis)
             IconBtn(Icons.Users, if (group) "Watch together, in a group" else "Watch together", { graph.navigator.open(AppSheet.Together) }, tint = if (group) Accent else TextMain)
             Box(Modifier.size(48.dp).tap(Radius.Pill, press = 0.92f) { graph.navigator.open(AppSheet.Accounts) }.semantics { contentDescription = "Accounts and settings" }, Alignment.Center) {
                 Avatar(graph, account, 32.dp, Modifier.clearAndSetSemantics {})
