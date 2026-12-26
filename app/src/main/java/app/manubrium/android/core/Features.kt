@@ -402,6 +402,21 @@ data class NewTitles(val page: Int = 1, val totalPages: Int = 1, val results: Li
 @Serializable
 data class NewSeason(val number: Int = 0, val name: String = "", val episodes: Int = 0, val state: String = "none")
 
+/** [kind]: "theaters", "digital", "disc" or "release" for movies; "first" or "next" (episode) for shows. [day]: yyyy-MM-dd. */
+@Serializable
+data class NewDate(val kind: String = "", val day: String = "")
+
+/** What Seerr knows about a title. [tmdb] is out of 100. */
+@Serializable
+data class NewAbout(
+    val backdrop: String? = null, val rated: String? = null, val minutes: Int? = null, val seasons: Int? = null, val genres: List<String> = emptyList(),
+    val status: String? = null, val dates: List<NewDate> = emptyList(), val tmdb: Int? = null,
+)
+
+/** Rotten Tomatoes out of 100, and IMDb out of 10 (only movies have that). */
+@Serializable
+data class NewRatings(val critics: Int? = null, val criticsFresh: Boolean = false, val audience: Int? = null, val audienceFresh: Boolean = false, val imdb: Double? = null)
+
 /** Asks for movies and shows through the server's Manubrium Requests plugin, which passes it on to Seerr. */
 interface Requests {
     /** What this account may ask for. Nothing on servers without the plugin. */
@@ -416,6 +431,10 @@ interface Requests {
     /** What is popular now, or what [query] finds when it isn't empty. */
     suspend fun titles(query: String, page: Int): NewTitles
     suspend fun seasons(show: Int): List<NewSeason>
+    suspend fun about(title: NewTitle): NewAbout
+
+    /** Can take a while: Seerr looks these up elsewhere. */
+    suspend fun ratings(title: NewTitle): NewRatings
 
     /** True if it was approved right away. */
     suspend fun ask(title: NewTitle, seasons: List<Int> = emptyList()): Boolean

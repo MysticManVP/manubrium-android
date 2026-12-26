@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -252,8 +253,8 @@ fun <T> ChoiceChips(options: List<Pair<T, String>>, chosen: Collection<T>, onTog
 // ---------- sheets and dialogs ----------
 
 @Composable
-fun BottomSheet(onClose: () -> Unit, title: String? = null, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
-    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetMaxWidth = 560.dp, shape = Radius.Sheet, containerColor = Sheet, contentColor = TextMain, scrimColor = ScrimColor) {
+fun BottomSheet(onClose: () -> Unit, title: String? = null, scroll: Boolean = true, handle: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    ModalBottomSheet(onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetMaxWidth = 560.dp, shape = Radius.Sheet, containerColor = Sheet, contentColor = TextMain, scrimColor = ScrimColor, dragHandle = if (handle) ({ BottomSheetDefaults.DragHandle() }) else null) {
         Column(Modifier.fillMaxWidth().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(bottom = 16.dp)) {
             if (title != null) SheetTitle(title)
             content()

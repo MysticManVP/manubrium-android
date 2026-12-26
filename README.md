@@ -51,7 +51,7 @@ subtitles as separate files. The server's own rules for downloading and converti
 
 On servers with the [Manubrium Requests](https://github.com/MysticManVP/jellyfin-plugin-manubrium-requests) plugin,
 people who may request get an **Add** tab: popular titles, search and season picking. The app only talks to
-Jellyfin; the plugin passes requests on to Seerr, which stays off the internet. Posters there come from TMDB
+Jellyfin; the plugin passes requests on to Seerr, which stays off the internet. Pictures there come from TMDB
 (`image.tmdb.org`), which sees your IP address.
 
 ## Where things are

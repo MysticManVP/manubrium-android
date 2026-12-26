@@ -6,6 +6,8 @@ import androidx.core.content.edit
 import app.manubrium.android.core.Graph
 import app.manubrium.android.core.JellyfinApi
 import app.manubrium.android.core.LiveSocket
+import app.manubrium.android.core.NewAbout
+import app.manubrium.android.core.NewRatings
 import app.manubrium.android.core.NewSeason
 import app.manubrium.android.core.NewTitle
 import app.manubrium.android.core.NewTitles
@@ -76,6 +78,12 @@ class PluginRequests(private val graph: Graph) : Requests {
 
     override suspend fun seasons(show: Int): List<NewSeason> = graph.api.get("$BASE/Shows/$show/Seasons")
 
+    override suspend fun about(title: NewTitle): NewAbout = graph.api.get(path(title))
+
+    override suspend fun ratings(title: NewTitle): NewRatings = graph.api.get(path(title) + "/Ratings")
+
+    private fun path(title: NewTitle) = "$BASE/${if (title.type == "tv") "Shows" else "Movies"}/${title.id}"
+
     override suspend fun ask(title: NewTitle, seasons: List<Int>): Boolean {
         val body = buildJsonObject {
             put("Type", title.type)
@@ -95,7 +103,9 @@ class PluginRequests(private val graph: Graph) : Requests {
         private const val BASE = "/Manubrium/Requests"
         private val PICTURE = Regex("""/[\w-]+\.(jpg|png|webp)""")
 
-        /** Posters come from TMDB's picture server. Anything that isn't a plain picture name is ignored. */
-        fun poster(path: String?): Picture? = path?.takeIf(PICTURE::matches)?.let { Picture("https://image.tmdb.org/t/p/w342$it") }
+        /** Pictures come from TMDB's picture server. Anything that isn't a plain picture name is ignored. */
+        private fun picture(path: String?, size: String) = path?.takeIf(PICTURE::matches)?.let { Picture("https://image.tmdb.org/t/p/$size$it") }
+        fun poster(path: String?): Picture? = picture(path, "w342")
+        fun backdrop(path: String?): Picture? = picture(path, "w1280")
     }
 }

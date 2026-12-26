@@ -49,6 +49,10 @@ class FakeServer : Dispatcher() {
         requests["/Search?query=moon&page=1"] = 200 to """{"Page":1,"TotalPages":1,"Results":[${title(2)}]}"""
         requests["/Search?query=zzz&page=1"] = 200 to """{"Page":1,"TotalPages":1,"Results":[]}"""
         requests["/Shows/2/Seasons"] = 200 to """[{"Number":1,"Name":"Season 1","Episodes":8,"State":"available"},{"Number":2,"Name":"Season 2","Episodes":10,"State":"none"},{"Number":3,"Name":"Season 3","Episodes":1,"State":"none"}]"""
+        requests["/Movies/1"] = 200 to """{"Backdrop":null,"Rated":"PG-13","Minutes":160,"Seasons":null,"Genres":["Science Fiction","Adventure"],"Status":"Released","Dates":[{"Kind":"theaters","Day":"2026-12-18"},{"Kind":"digital","Day":"2026-12-23"}],"Tmdb":74}"""
+        requests["/Movies/1/Ratings"] = 200 to """{"Critics":78,"CriticsFresh":true,"Audience":90,"AudienceFresh":true,"Imdb":7.5}"""
+        requests["/Shows/2"] = 200 to """{"Rated":"TV-14","Seasons":3,"Genres":["Drama"],"Status":"Returning Series","Dates":[{"Kind":"first","Day":"2021-03-14"},{"Kind":"next","Day":"2027-01-09"}],"Tmdb":81}"""
+        requests["/Shows/2/Ratings"] = 200 to """{"Critics":41,"CriticsFresh":false,"Audience":38,"AudienceFresh":false,"Imdb":null}"""
         requests[""] = 200 to """{"Approved":false}"""
     }
 
