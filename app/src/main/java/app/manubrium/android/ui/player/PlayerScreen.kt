@@ -66,6 +66,7 @@ import app.manubrium.android.player.Trickplay
 import app.manubrium.android.player.chaptersOf
 import app.manubrium.android.player.speedLabel
 import app.manubrium.android.ui.components.Icons
+import app.manubrium.android.ui.components.NumberedIcon
 import app.manubrium.android.ui.components.ServerImage
 import app.manubrium.android.ui.theme.*
 import app.manubrium.android.ui.theme.Type.tabular
@@ -174,7 +175,7 @@ fun PlayerScreen(graph: Graph, inPictureInPicture: Boolean, onClose: () -> Unit)
             override fun doubleTap(side: Int) {
                 tapJob?.cancel()
                 if (side == 0) return playback.togglePlay()
-                val step = settings.seekStepSec
+                val step = if (side < 0) settings.skipBackSec else settings.skipForwardSec
                 added = side to (added?.takeIf { it.first == side }?.second ?: 0) + step
                 playback.seekBy(side * step * 1000L)
                 addJob?.cancel()
@@ -265,6 +266,7 @@ fun PlayerScreen(graph: Graph, inPictureInPicture: Boolean, onClose: () -> Unit)
         if (e.type != KeyEventType.KeyDown) return false
         if (menu != null || state.error != null || state.askStillWatching) return false
         val repeat = e.nativeKeyEvent.repeatCount
+        val times = if (e.isShiftPressed) 3 else 1
         when (e.key) {
             Key.MediaPlayPause, Key.Spacebar, Key.K -> playback.togglePlay()
             Key.MediaPlay -> if (!state.playing) playback.togglePlay()
@@ -272,8 +274,8 @@ fun PlayerScreen(graph: Graph, inPictureInPicture: Boolean, onClose: () -> Unit)
             Key.MediaStop -> leave()
             Key.MediaNext, Key.N -> playback.playNext()
             Key.MediaPrevious -> playback.playPrevious()
-            Key.MediaFastForward, Key.L -> playback.seekBy(if (e.isShiftPressed) 30_000 else 10_000)
-            Key.MediaRewind, Key.J -> playback.seekBy(if (e.isShiftPressed) -30_000 else -10_000)
+            Key.MediaFastForward, Key.L -> playback.seekBy(settings.skipMs(true) * times)
+            Key.MediaRewind, Key.J -> playback.seekBy(settings.skipMs(false) * times)
             Key.PageUp -> playback.stepChapter(-1)
             Key.PageDown -> playback.stepChapter(1)
             Key.M -> audio?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI)
@@ -283,8 +285,8 @@ fun PlayerScreen(graph: Graph, inPictureInPicture: Boolean, onClose: () -> Unit)
             Key.X -> playback.setSubDelay(state.subDelayMs + 100)
             Key.DirectionLeft, Key.DirectionRight -> {
                 if (controls && metrics.tv && scrub == null) return false
-                val step = if (e.isShiftPressed) 30_000L else if (repeat > 20) 60_000L else if (repeat > 6) 30_000L else 10_000L
-                lookBy(if (e.key == Key.DirectionLeft) -step else step)
+                val forward = e.key == Key.DirectionRight
+                lookBy(if (e.isShiftPressed) settings.skipMs(forward) * times else settings.skipMs(forward, repeat))
                 return true
             }
             Key.DirectionUp, Key.DirectionDown -> {
@@ -355,7 +357,7 @@ fun PlayerScreen(graph: Graph, inPictureInPicture: Boolean, onClose: () -> Unit)
                         poke()
                     }
                     if (scrub != null && !controls) Box(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(horizontal = 24.dp)) {
-                        SeekBar(clock.value, state.durationMs, playback.bufferedMs(), chapters, state.segments, trickplay, scrub, {}, {})
+                        SeekBar(clock.value, state.durationMs, playback.bufferedMs(), chapters, state.segments, trickplay, scrub, settings::skipMs, {}, {})
                     }
                     if (!locked) Box(Modifier.align(Alignment.BottomEnd).then(if (panel) Modifier.padding(12.dp) else Modifier.safeDrawingPadding().padding(end = 24.dp, bottom = if (controls) 128.dp else 32.dp))) {
                         val next = upNext
@@ -425,13 +427,13 @@ private fun MatchRefreshRate(activity: Activity?, state: PlaybackState) {
 // ---------- pieces ----------
 
 @Composable
-private fun RoundButton(icon: ImageVector, name: String, size: Dp = 48.dp, iconSize: Dp = 24.dp, enabled: Boolean = true, tint: Color = TextMain, back: Color = Color.Transparent, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun RoundButton(icon: ImageVector, name: String, size: Dp = 48.dp, iconSize: Dp = 24.dp, enabled: Boolean = true, tint: Color = TextMain, back: Color = Color.Transparent, modifier: Modifier = Modifier, number: Int? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier.size(size).onFocusChanged { focused = it.isFocused }.graphicsLayer { if (focused) { scaleX = 1.08f; scaleY = 1.08f } }
             .clip(CircleShape).background(if (focused) Color.White else back).clickable(enabled, role = Role.Button, onClick = onClick).alpha(if (enabled) 1f else 0.35f),
         Alignment.Center,
-    ) { Icon(icon, name, Modifier.size(iconSize), if (focused) Ink else tint) }
+    ) { NumberedIcon(icon, number, name, iconSize, if (focused) Ink else tint) }
 }
 
 @Composable
@@ -494,7 +496,7 @@ private fun Overlay(
 ) {
     val playback = graph.playback
     val metrics = LocalMetrics.current
-    val step = graph.settings.now.seekStepSec
+    val settings by graph.settings.flow.collectAsStateWithLifecycle()
     val streams = state.play?.source?.mediaStreams.orEmpty()
     val edge = if (panel) 8.dp else if (metrics.tv) 48.dp else 24.dp
     Box(
@@ -517,15 +519,15 @@ private fun Overlay(
             if (!metrics.tv) RoundButton(Icons.Lock, "Lock the screen", onClick = onLock)
         }
         Row(Modifier.align(Alignment.Center), Arrangement.spacedBy(if (panel) 28.dp else 48.dp), Alignment.CenterVertically) {
-            RoundButton(if (step == 10) Icons.Replay else Icons.Back, "Back $step seconds", 56.dp, 32.dp) { playback.seekBy(-step * 1000L) }
+            RoundButton(Icons.Replay, "Back ${settings.skipBackSec} seconds", 56.dp, 32.dp, number = settings.skipBackSec) { playback.seekBy(settings.skipMs(false)) }
             RoundButton(if (state.playing) Icons.Pause else Icons.Play, if (state.playing) "Pause" else "Play", if (panel) 60.dp else 72.dp, 34.dp, back = Color.White.copy(alpha = 0.14f), modifier = Modifier.focusRequester(playButton)) { playback.togglePlay() }
-            RoundButton(if (step == 10) Icons.Forward else Icons.Next, "Forward $step seconds", 56.dp, 32.dp) { playback.seekBy(step * 1000L) }
+            RoundButton(Icons.Forward, "Forward ${settings.skipForwardSec} seconds", 56.dp, 32.dp, number = settings.skipForwardSec) { playback.seekBy(settings.skipMs(true)) }
         }
         Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().widthIn(max = 1200.dp).padding(bottom = if (panel) 0.dp else 12.dp)) {
             var left by rememberSaveable { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 OnClock { Text(clock(scrub ?: clock.value), style = Type.Meta.tabular()) }
-                Box(Modifier.weight(1f)) { OnClock { SeekBar(clock.value, state.durationMs, playback.bufferedMs(), chapters, state.segments, trickplay, scrub, onScrub, playback::seekTo) } }
+                Box(Modifier.weight(1f)) { OnClock { SeekBar(clock.value, state.durationMs, playback.bufferedMs(), chapters, state.segments, trickplay, scrub, settings::skipMs, onScrub, playback::seekTo) } }
                 OnClock { Text(if (left) "−" + clock(state.durationMs - (scrub ?: clock.value)) else clock(state.durationMs), Modifier.clickable(onClickLabel = "Switch between total and remaining time") { left = !left }.padding(vertical = 12.dp), Muted, style = Type.Meta.tabular()) }
                 if (panel) RoundButton(Icons.Rotate, "Turn sideways", onClick = onRotate)
             }

@@ -71,6 +71,7 @@ fun SeekBar(
     segments: List<MediaSegment>,
     trickplay: Trickplay?,
     scrub: Long?,
+    skipMs: (forward: Boolean, repeat: Int) -> Long,
     onScrub: (Long?) -> Unit,
     onSeek: (Long) -> Unit,
     modifier: Modifier = Modifier,
@@ -94,10 +95,10 @@ fun SeekBar(
             }
             .onKeyEvent { e ->
                 // on a TV: left and right look, the middle button goes there
-                val step = if (e.nativeKeyEvent.repeatCount > 20) 60_000 else if (e.nativeKeyEvent.repeatCount > 6) 30_000 else 10_000
+                fun look(forward: Boolean) = onScrub((latest + skipMs(forward, e.nativeKeyEvent.repeatCount)).coerceIn(0, total))
                 when {
-                    e.key == Key.DirectionLeft && e.type == KeyEventType.KeyDown -> { onScrub((latest - step).coerceAtLeast(0)); true }
-                    e.key == Key.DirectionRight && e.type == KeyEventType.KeyDown -> { onScrub((latest + step).coerceAtMost(total)); true }
+                    e.key == Key.DirectionLeft && e.type == KeyEventType.KeyDown -> { look(false); true }
+                    e.key == Key.DirectionRight && e.type == KeyEventType.KeyDown -> { look(true); true }
                     (e.key == Key.DirectionCenter || e.key == Key.Enter) && scrub != null -> {
                         if (e.type == KeyEventType.KeyUp) { onSeek(scrub); onScrub(null) }
                         true

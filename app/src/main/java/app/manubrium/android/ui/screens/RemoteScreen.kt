@@ -77,6 +77,7 @@ fun RemoteScreen(graph: Graph) {
 @Composable
 private fun Controls(graph: Graph, session: SessionInfo) {
     val m = LocalMetrics.current
+    val settings by graph.settings.flow.collectAsStateWithLifecycle()
     val device = session.deviceName ?: "another device"
     fun send(action: suspend () -> Unit) = graph.scope.launch { quietly { action() } ?: graph.notice("$device stopped answering.") }
     fun state(command: String, ticks: Long? = null) = send { graph.remote.playstate(session.id, command, ticks) }
@@ -117,9 +118,9 @@ private fun Controls(graph: Graph, session: SessionInfo) {
                     val paused = session.playState?.isPaused == true
                     Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly, Alignment.CenterVertically) {
                         IconBtn(Icons.SkipPrevious, "Previous", { state("PreviousTrack") })
-                        IconBtn(Icons.Replay, "Back 10 seconds", { state("Seek", ((session.playState?.positionTicks ?: 0) - 10 * TICKS_PER_SECOND).coerceAtLeast(0)) })
+                        IconBtn(Icons.Replay, "Back ${settings.skipBackSec} seconds", { state("Seek", ((session.playState?.positionTicks ?: 0) - settings.skipBackSec * TICKS_PER_SECOND).coerceAtLeast(0)) }, number = settings.skipBackSec)
                         IconBtn(if (paused) Icons.Play else Icons.Pause, if (paused) "Play" else "Pause", { state("PlayPause") }, Modifier.firstFocus(), Ink, androidx.compose.ui.graphics.Color.White, 72.dp)
-                        IconBtn(Icons.Forward, "Forward 10 seconds", { state("Seek", (session.playState?.positionTicks ?: 0) + 10 * TICKS_PER_SECOND) })
+                        IconBtn(Icons.Forward, "Forward ${settings.skipForwardSec} seconds", { state("Seek", (session.playState?.positionTicks ?: 0) + settings.skipForwardSec * TICKS_PER_SECOND) }, number = settings.skipForwardSec)
                         IconBtn(Icons.SkipNext, "Next", { state("NextTrack") })
                     }
                 }

@@ -42,6 +42,23 @@ class CoreTest {
     }
 
     @Test
+    fun skipTimes() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        // saved when one number did both ways
+        context.getSharedPreferences("settings", 0).edit().putString("settings", """{"seekStepSec":30}""").commit()
+        val old = SettingsStore(context).now
+        assertEquals(30 to 30, old.skipBackSec to old.skipForwardSec)
+        for (s in listOf(Settings(), old.copy(skipBackSec = 5), old.copy(skipForwardSec = 10), Settings(skipBackSec = 5, skipForwardSec = 60))) {
+            SettingsStore(context).update { s }
+            assertEquals(s, SettingsStore(context).now)
+        }
+        val s = Settings(skipBackSec = 5, skipForwardSec = 45)
+        assertEquals(listOf(-5_000L, 45_000L), listOf(s.skipMs(false), s.skipMs(true)))
+        // held down
+        assertEquals(listOf(-30_000L, 45_000L, 60_000L), listOf(s.skipMs(false, 7), s.skipMs(true, 7), s.skipMs(true, 21)))
+    }
+
+    @Test
     fun formatsTimes() {
         assertEquals("1h 42m", runtime(102 * 60 * TICKS_PER_SECOND))
         assertEquals("42m", runtime(42 * 60 * TICKS_PER_SECOND))

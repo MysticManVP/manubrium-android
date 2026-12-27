@@ -241,7 +241,7 @@ class PlaybackEngine(private val graph: Graph) : Playback, Player.Listener {
         val next = buildPlayer(graph, setup, clock)
         next.exo.addListener(this)
         built = next
-        val steered = SteeredPlayer(next.exo, this)
+        val steered = SteeredPlayer(next.exo, this, graph.settings)
         val current = session
         if (current == null) {
             session = MediaSession.Builder(graph.app, steered).setId("manubrium").setCallback(TrustedOnly(graph.app.packageName)).apply { openPlayerIntent(graph.app)?.let(::setSessionActivity) }.build()

@@ -12,6 +12,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import app.manubrium.android.MainActivity
 import app.manubrium.android.R
+import app.manubrium.android.core.SettingsStore
 import app.manubrium.android.graph
 
 /** Keeps playback going while the app is not on screen, and shows its notification. */
@@ -47,7 +48,7 @@ class TrustedOnly(private val own: String) : MediaSession.Callback {
 
 /** What the notification, headphones and other apps control: the same rules as the app's own buttons. */
 @OptIn(UnstableApi::class)
-class SteeredPlayer(player: Player, private val engine: PlaybackEngine) : ForwardingPlayer(player) {
+class SteeredPlayer(player: Player, private val engine: PlaybackEngine, private val settings: SettingsStore) : ForwardingPlayer(player) {
     override fun play() {
         if (!playWhenReady) engine.togglePlay()
     }
@@ -59,8 +60,10 @@ class SteeredPlayer(player: Player, private val engine: PlaybackEngine) : Forwar
     override fun setPlayWhenReady(playWhenReady: Boolean) = if (playWhenReady) play() else pause()
     override fun seekTo(positionMs: Long) = engine.seekTo(positionMs)
     override fun seekTo(mediaItemIndex: Int, positionMs: Long) = engine.seekTo(positionMs)
-    override fun seekBack() = engine.seekBy(-10_000)
-    override fun seekForward() = engine.seekBy(10_000)
+    override fun seekBack() = engine.seekBy(-seekBackIncrement)
+    override fun seekForward() = engine.seekBy(seekForwardIncrement)
+    override fun getSeekBackIncrement() = settings.now.skipBackSec * 1000L
+    override fun getSeekForwardIncrement() = settings.now.skipForwardSec * 1000L
     override fun hasNextMediaItem() = engine.state.value.next != null
     override fun seekToNext() = engine.playNext()
     override fun seekToNextMediaItem() = engine.playNext()

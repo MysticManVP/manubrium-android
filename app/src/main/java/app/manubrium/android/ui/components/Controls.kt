@@ -65,13 +65,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
@@ -178,10 +181,18 @@ fun AppButton(
     }
 }
 
+/** [number] is written inside the icon, such as the seconds a skip button goes. */
 @Composable
-fun IconBtn(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = TextMain, background: Color = Color.Transparent, box: Dp = 40.dp, enabled: Boolean = true) {
+fun NumberedIcon(icon: ImageVector, number: Int?, name: String?, size: Dp, tint: Color) = Box(contentAlignment = Alignment.Center) {
+    Icon(icon, name, Modifier.size(size), tint)
+    // sized with the icon, not with the system's text size, or it wouldn't fit
+    if (number != null) Text("$number", Modifier.clearAndSetSemantics {}, tint, fontSize = with(LocalDensity.current) { (size * 0.3f).toSp() }, fontWeight = FontWeight.Bold, maxLines = 1)
+}
+
+@Composable
+fun IconBtn(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = TextMain, background: Color = Color.Transparent, box: Dp = 40.dp, enabled: Boolean = true, number: Int? = null) {
     Box(modifier.size(maxOf(48.dp, box)).alpha(if (enabled) 1f else 0.4f).tap(CircleShape, enabled, press = 0.92f, onClick = onClick).semantics { contentDescription = label }, Alignment.Center) {
-        Box(Modifier.size(box).clip(CircleShape).background(background), Alignment.Center) { Icon(icon, null, Modifier.size(24.dp), tint) }
+        Box(Modifier.size(box).clip(CircleShape).background(background), Alignment.Center) { NumberedIcon(icon, number, null, 24.dp, tint) }
     }
 }
 

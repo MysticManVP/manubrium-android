@@ -5,6 +5,7 @@ import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -28,7 +29,8 @@ data class Settings(
     val landscapePlayer: Boolean = true, // phones turn sideways for videos
     // player gestures
     val doubleTapSeek: Boolean = true,
-    val seekStepSec: Int = 10,
+    @SerialName("seekStepSec") val skipBackSec: Int = 10, // the saved name is from when one number did both ways
+    val skipForwardSec: Int = skipBackSec,
     val swipeControls: Boolean = true, // brightness on the left, volume on the right
     val holdForSpeed: Boolean = true,
     val pinchToFill: Boolean = true,
@@ -54,6 +56,15 @@ data class Settings(
     val reduceMotion: Boolean = false,
     val newEpisodeAlerts: Boolean = false,
 )
+
+/** How far one press goes, in ms and with its sign. */
+fun Settings.skipMs(forward: Boolean): Long = if (forward) skipForwardSec * 1000L else skipBackSec * -1000L
+
+/** The same for a key that is held down: it gets faster. */
+fun Settings.skipMs(forward: Boolean, repeat: Int): Long {
+    val least = if (repeat > 20) 60_000L else if (repeat > 6) 30_000L else 0L
+    return skipMs(forward).let { if (forward) maxOf(it, least) else minOf(it, -least) }
+}
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)

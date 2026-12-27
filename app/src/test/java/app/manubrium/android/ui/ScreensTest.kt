@@ -36,6 +36,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import org.junit.After
 import org.junit.Before
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -221,6 +222,12 @@ abstract class ScreensTest(private val size: String, private val font: Float = 1
         waitFor("Subtitle style")
         assertTrue("a failed check hides the group", rule.onAllNodesWithText("Updates").fetchSemanticsNodes().isEmpty())
         shoot("settings")
+        if (rule.onAllNodesWithText("Skip forward").fetchSemanticsNodes().isEmpty()) return // in a group that is not open
+        rule.onNodeWithText("Skip forward").performScrollTo().performClick()
+        waitFor("45 seconds")
+        rule.onNodeWithText("45 seconds").performClick()
+        rule.waitUntil(5000) { graph.settings.now.skipForwardSec == 45 }
+        assertEquals(10, graph.settings.now.skipBackSec)
     }
 
     @Test fun signIn() {

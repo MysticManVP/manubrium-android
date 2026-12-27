@@ -121,10 +121,10 @@ fun SettingsScreen(graph: Graph) {
             Switch("Hold for 2× speed", s.holdForSpeed) { set { copy(holdForSpeed = it) } }
             Switch("Pinch to fill the screen", s.pinchToFill) { set { copy(pinchToFill = it) } }
             Switch("Double-tap to seek", s.doubleTapSeek) { set { copy(doubleTapSeek = it) } }
-            SeekStep(s) { set { copy(seekStepSec = it) } }
+            SkipRows(s, ::set)
             Switch("Keep playing in a small window", s.pictureInPicture, "When you leave the app while something plays.") { set { copy(pictureInPicture = it) } }
             Switch("Keep the sound going", s.backgroundAudio, "Goes on without the picture when you leave the app.") { set { copy(backgroundAudio = it) } }
-        }) else add(Group("Player") { SeekStep(s) { set { copy(seekStepSec = it) } } })
+        }) else add(Group("Player") { SkipRows(s, ::set) })
         add(Group("Subtitle style") {
             SubtitlePreview(s)
             Range("Size", s.subtitleSize, 60..180, 10) { set { copy(subtitleSize = it) } }
@@ -251,7 +251,12 @@ private fun Range(title: String, value: Int, range: IntRange, step: Int, onPick:
 }
 
 @Composable
-private fun SeekStep(s: Settings, onPick: (Int) -> Unit) = Select("Seek by", listOf(5, 10, 15, 30).map { it to "$it seconds" }, s.seekStepSec, "How far a double tap or the arrow keys go.", onPick)
+private fun SkipRows(s: Settings, set: (Settings.() -> Settings) -> Unit) {
+    val m = LocalMetrics.current
+    val times = listOf(5, 10, 15, 20, 30, 45, 60).map { it to "$it seconds" }
+    Select("Skip back", times, s.skipBackSec, if (m.tv) "How far the back button and the left arrow go." else "How far the back button, a double tap on the left and the left arrow key go.") { set { copy(skipBackSec = it) } }
+    Select("Skip forward", times, s.skipForwardSec, if (m.tv) "How far the forward button and the right arrow go." else "How far the forward button, a double tap on the right and the right arrow key go.") { set { copy(skipForwardSec = it) } }
+}
 
 @Composable
 private fun SubtitlePreview(s: Settings) {

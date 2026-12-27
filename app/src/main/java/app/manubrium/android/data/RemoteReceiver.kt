@@ -6,6 +6,7 @@ import app.manubrium.android.core.LiveSocket
 import app.manubrium.android.core.PlayRequest
 import app.manubrium.android.core.RemoteTarget
 import app.manubrium.android.core.TICKS_PER_MS
+import app.manubrium.android.core.skipMs
 import app.manubrium.android.ui.nav.DetailsRoute
 import app.manubrium.android.ui.nav.HomeRoute
 import app.manubrium.android.ui.nav.SearchRoute
@@ -69,8 +70,8 @@ class RemoteReceiver(private val graph: Graph) : RemoteTarget {
             "NextTrack" -> playback.playNext()
             "PreviousTrack" -> playback.playPrevious()
             "Seek" -> seek((d.long("SeekPositionTicks") ?: 0) / TICKS_PER_MS)
-            "Rewind" -> seek(playback.positionMs() - 10_000)
-            "FastForward" -> seek(playback.positionMs() + 30_000)
+            "Rewind" -> seek(playback.positionMs() + graph.settings.now.skipMs(false))
+            "FastForward" -> seek(playback.positionMs() + graph.settings.now.skipMs(true))
         }
     }
 
